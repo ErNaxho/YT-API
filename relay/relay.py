@@ -1,0 +1,331 @@
+import asyncio
+import os
+import sys
+import threading
+import time
+
+import requests
+import websockets
+from pypresence import Presence, PipeClosed, InvalidID
+from PIL import Image, ImageDraw
+import pystray
+
+CLIENT_ID = os.getenv("CLIENT_ID")
+YT_API_KEY = os.getenv("YT_API_KEY")  # required for likes / subscriber count / channel avatar
+HOST = "127.0.0.1"
+PORT = 13337
+
+
+_base_dir = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
+LOG_PATH = os.path.join(_base_dir, "relay.log")
+
+
+def log(msg: str):
+    try:
+        print(msg)
+    except Exception:
+        pass
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8") as f:
+            f.write(msg + "\n")
+    except Exception:
+        pass
+
+rpc = Presence(CLIENT_ID)
+rpc_connected = False
+
+# pypresence isn't safe to call concurrently from multiple threads - two
+# calls (e.g. an update racing a clear when a tab closes) can stomp on its
+# internal event loop and throw "This event loop is already running".
+# asyncio.to_thread() hands update_presence/clear_presence off to a thread
+# pool, so without this lock two calls really can land at the same time.
+_rpc_lock = threading.Lock()
+
+current_video_id = None
+current_start_ts = None
+was_playing = False
+
+_video_cache = {}
+_channel_cache = {}
+
+
+# ---------------------------------------------------------------------
+# Formatting helpers
+# ---------------------------------------------------------------------
+
+def fmt_time(seconds: int) -> str:
+    seconds = max(0, int(seconds or 0))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m}:{s:02d}"
+
+
+def fmt_count(n) -> str:
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return "?"
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M".replace(".0M", "M")
+    if n >= 1_000:
+        return f"{n / 1_000:.1f}K".replace(".0K", "K")
+    return str(n)
+
+
+# ---------------------------------------------------------------------
+# Discord RPC connection handling
+# ---------------------------------------------------------------------
+
+def ensure_rpc():
+    global rpc_connected
+    if rpc_connected:
+        return
+    try:
+        with _rpc_lock:
+            rpc.connect()
+        rpc_connected = True
+        log("[relay] Connected to Discord.")
+    except Exception as e:
+        log(f"[relay] Could not connect to Discord: {e}")
+        rpc_connected = False
+
+
+# ---------------------------------------------------------------------
+# YouTube Data API metadata (optional)
+# ---------------------------------------------------------------------
+
+def fetch_video_metadata(video_id: str) -> dict:
+    """Look up like count / channel info from the YouTube Data API, cached
+    per video_id. Returns {} if no API key is set or the lookup fails."""
+    if not YT_API_KEY:
+        return {}
+    if video_id in _video_cache:
+        return _video_cache[video_id]
+    try:
+        resp = requests.get(
+            "https://www.googleapis.com/youtube/v3/videos",
+            params={
+                "part": "snippet,statistics",
+                "id": video_id,
+                "key": YT_API_KEY,
+            },
+            timeout=5,
+        )
+        resp.raise_for_status()
+        items = resp.json().get("items", [])
+        if not items:
+            return {}
+        item = items[0]
+        meta = {
+            "channel_id": item["snippet"]["channelId"],
+            "channel_title": item["snippet"]["channelTitle"],
+            "like_count": item.get("statistics", {}).get("likeCount"),
+        }
+        _video_cache[video_id] = meta
+        return meta
+    except Exception as e:
+        log(f"[relay] Video metadata fetch failed: {e}")
+        return {}
+
+
+def fetch_channel_metadata(channel_id: str) -> dict:
+    """Look up subscriber count / avatar for a channel, cached per channel_id."""
+    if not YT_API_KEY or not channel_id:
+        return {}
+    if channel_id in _channel_cache:
+        return _channel_cache[channel_id]
+    try:
+        resp = requests.get(
+            "https://www.googleapis.com/youtube/v3/channels",
+            params={
+                "part": "snippet,statistics",
+                "id": channel_id,
+                "key": YT_API_KEY,
+            },
+            timeout=5,
+        )
+        resp.raise_for_status()
+        items = resp.json().get("items", [])
+        if not items:
+            return {}
+        item = items[0]
+        stats = item.get("statistics", {})
+        meta = {
+            "subscriber_count": None if stats.get("hiddenSubscriberCount") else stats.get("subscriberCount"),
+            "avatar_url": item["snippet"]["thumbnails"]["default"]["url"],
+        }
+        _channel_cache[channel_id] = meta
+        return meta
+    except Exception as e:
+        log(f"[relay] Channel metadata fetch failed: {e}")
+        return {}
+
+
+# ---------------------------------------------------------------------
+# Presence update / clear
+# ---------------------------------------------------------------------
+
+def update_presence(state: dict):
+    global current_video_id, current_start_ts, was_playing, rpc_connected
+
+    ensure_rpc()
+    if not rpc_connected:
+        return
+
+    video_id = state["videoId"]
+    title = state["title"][:128] if state["title"] else "YouTube video"
+    thumbnail = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
+    playing = state["playing"]
+    current_time = state["currentTime"]
+    duration = state.get("duration", 0)
+
+    if video_id != current_video_id or (playing and not was_playing):
+        current_video_id = video_id
+        current_start_ts = int(time.time()) - current_time
+
+    was_playing = playing
+
+    video_meta = fetch_video_metadata(video_id)
+    channel_meta = fetch_channel_metadata(video_meta.get("channel_id"))
+
+    status_icon = "▶️" if playing else "⏸️"
+    state_parts = [status_icon, f"{fmt_time(current_time)} / {fmt_time(duration)}"]
+    if video_meta.get("channel_title"):
+        state_parts.append(video_meta["channel_title"])
+    state_line = " · ".join(state_parts)[:128]
+
+    small_image = channel_meta.get("avatar_url")
+    small_text = None
+    if video_meta.get("channel_title"):
+        small_text = video_meta["channel_title"]
+        if channel_meta.get("subscriber_count") is not None:
+            small_text += f" · {fmt_count(channel_meta['subscriber_count'])} subscribers"
+        if video_meta.get("like_count") is not None:
+            small_text += f" · {fmt_count(video_meta['like_count'])} likes"
+        small_text = small_text[:128]
+
+    payload = dict(
+        details=title,
+        state=state_line,
+        large_image=thumbnail,
+        large_text=title,
+        start=current_start_ts if playing else None,
+        buttons=[{"label": "Watch on YouTube", "url": state["url"]}],
+    )
+    if small_image:
+        payload["small_image"] = small_image
+        payload["small_text"] = small_text
+
+    try:
+        with _rpc_lock:
+            rpc.update(**payload)
+        log(f"[relay] Sent update: '{title}' ({state_line})")
+    except (PipeClosed, InvalidID, BrokenPipeError):
+        log("[relay] Lost connection to Discord, will reconnect.")
+        rpc_connected = False
+    except Exception as e:
+        log(f"[relay] Update failed: {e}")
+
+
+def clear_presence():
+    global current_video_id, current_start_ts, was_playing, rpc_connected
+    current_video_id = None
+    current_start_ts = None
+    was_playing = False
+    if not rpc_connected:
+        return
+    try:
+        with _rpc_lock:
+            rpc.clear()
+        log("[relay] Cleared presence.")
+    except (PipeClosed, InvalidID, BrokenPipeError):
+        rpc_connected = False
+    except Exception as e:
+        log(f"[relay] Clear failed: {e}")
+
+
+# ---------------------------------------------------------------------
+# WebSocket server (talks to the browser extension)
+# ---------------------------------------------------------------------
+
+async def handle_client(websocket):
+    log("[relay] Extension connected.")
+    try:
+        async for message in websocket:
+            import json
+            try:
+                state = json.loads(message)
+            except json.JSONDecodeError:
+                continue
+
+            if state.get("type") == "stop":
+                await asyncio.to_thread(clear_presence)
+            elif state.get("type") == "update":
+                await asyncio.to_thread(update_presence, state)
+    except websockets.exceptions.ConnectionClosed:
+        pass
+    finally:
+        log("[relay] Extension disconnected.")
+        await asyncio.to_thread(clear_presence)
+
+
+async def main():
+    await asyncio.to_thread(ensure_rpc)
+    async with websockets.serve(handle_client, HOST, PORT):
+        log(f"[relay] Listening on ws://{HOST}:{PORT}")
+        await asyncio.Future()  # run forever
+
+
+# ---------------------------------------------------------------------
+# System tray icon
+# ---------------------------------------------------------------------
+
+def _make_icon_image():
+    icon_path = os.path.join(_base_dir, "icon.png")
+    try:
+        return Image.open(icon_path).convert("RGBA")
+    except Exception as e:
+        log(f"[relay] Could not load icon.png ({e}), using fallback icon.")
+        img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((4, 4, 60, 60), fill=(230, 30, 30, 255))
+        draw.polygon([(24, 18), (24, 46), (48, 32)], fill=(255, 255, 255, 255))
+        return img
+
+
+def _open_log(icon, item):
+    try:
+        os.startfile(LOG_PATH)
+    except Exception as e:
+        log(f"[relay] Could not open log: {e}")
+
+
+def _quit(icon, item):
+    log("[relay] Exiting via tray icon.")
+    try:
+        if rpc_connected:
+            with _rpc_lock:
+                rpc.clear()
+    except Exception:
+        pass
+    icon.stop()
+    os._exit(0)
+
+
+def run_tray():
+    image = _make_icon_image()
+    menu = pystray.Menu(
+        pystray.MenuItem(f"YT Discord Relay · port {PORT}", None, enabled=False),
+        pystray.MenuItem("Open log", _open_log),
+        pystray.MenuItem("Quit", _quit),
+    )
+    icon = pystray.Icon("ytdc-relay", image, "YT Discord Relay", menu)
+    icon.run()  # blocks; keeps the process alive
+
+
+if __name__ == "__main__":
+    relay_thread = threading.Thread(target=lambda: asyncio.run(main()), daemon=True)
+    relay_thread.start()
+    run_tray()
