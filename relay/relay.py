@@ -48,6 +48,13 @@ was_playing = False
 _video_cache = {}
 _channel_cache = {}
 
+# Now that the extension can send updates fairly often (5s heartbeat +
+# immediate sends on play/pause/video-change), guard against hammering
+# Discord's local IPC with calls closer together than this. Discord can
+# silently drop/ignore updates that arrive too fast back-to-back.
+_MIN_RPC_UPDATE_GAP = 1.0  # seconds
+_last_rpc_update_ts = 0.0
+
 
 # ---------------------------------------------------------------------
 # Formatting helpers
@@ -169,6 +176,7 @@ def fetch_channel_metadata(channel_id: str) -> dict:
 
 def update_presence(state: dict):
     global current_video_id, current_start_ts, was_playing, rpc_connected
+    global _last_rpc_update_ts
 
     ensure_rpc()
     if not rpc_connected:
@@ -181,11 +189,35 @@ def update_presence(state: dict):
     current_time = state["currentTime"]
     duration = state.get("duration", 0)
 
-    if video_id != current_video_id or (playing and not was_playing):
+    video_changed = video_id != current_video_id
+    resumed = playing and not was_playing
+
+    # Detect seeks: if the reported currentTime drifts too far from what
+    # we'd expect given the existing start timestamp, the user skipped
+    # around in the video (fwd/back), so we need to resync. Without this,
+    # current_start_ts only ever got recalculated on video change or on
+    # resuming from pause - a seek while still playing was silently
+    # ignored and Discord kept showing the stale elapsed time.
+    seeked = False
+    if not video_changed and current_start_ts is not None:
+        expected_current_time = int(time.time()) - current_start_ts
+        if abs(current_time - expected_current_time) > 2:
+            seeked = True
+
+    if video_changed or resumed or seeked:
         current_video_id = video_id
         current_start_ts = int(time.time()) - current_time
 
     was_playing = playing
+
+    # Throttle actual calls to Discord's IPC. This only skips the RPC call
+    # itself - our own start-timestamp tracking above still runs every
+    # time, so playback position stays accurate even if this particular
+    # message gets dropped.
+    now = time.time()
+    if now - _last_rpc_update_ts < _MIN_RPC_UPDATE_GAP:
+        return
+    _last_rpc_update_ts = now
 
     video_meta = fetch_video_metadata(video_id)
     channel_meta = fetch_channel_metadata(video_meta.get("channel_id"))

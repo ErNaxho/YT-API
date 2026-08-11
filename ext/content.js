@@ -3,12 +3,15 @@
 // (relay.py) over WebSocket, which pushes it into Discord Rich Presence.
 
 const RELAY_URL = "ws://127.0.0.1:13337";
-const POLL_MS = 2000;
+const HEARTBEAT_MS = 5000;   // periodic "keep timestamp in sync" send
+const MIN_EVENT_GAP_MS = 3000; // floor between event-triggered direct sends
 
 let ws = null;
 let wsReady = false;
-let lastSentKey = null; // dedupe identical updates
-let pollTimer = null;
+let heartbeatTimer = null;
+let lastSentAt = 0;
+let lastKey = null; // dedupe key, only used to know if state actually changed
+let currentVideoEl = null;
 
 function connect() {
   try {
@@ -20,7 +23,9 @@ function connect() {
 
   ws.onopen = () => {
     wsReady = true;
-    lastSentKey = null; // force a fresh update once connected
+    lastKey = null;
+    // fresh connection -> send current state right away
+    sendDirect(true);
   };
 
   ws.onclose = () => {
@@ -37,9 +42,11 @@ function scheduleReconnect() {
   setTimeout(connect, 3000);
 }
 
-function send(payload) {
-  if (!wsReady || ws.readyState !== WebSocket.OPEN) return;
+function rawSend(payload) {
+  if (!wsReady || ws.readyState !== WebSocket.OPEN) return false;
   ws.send(JSON.stringify(payload));
+  lastSentAt = Date.now();
+  return true;
 }
 
 function getVideoId(url) {
@@ -89,31 +96,75 @@ function collectState() {
   };
 }
 
-function tick() {
-  const state = collectState();
-  // Dedupe: only send if something meaningful changed (video, title, play state)
-  const key =
-    state.type === "stop"
-      ? "stop"
-      : `${state.videoId}|${state.title}|${state.playing}`;
-  if (key !== lastSentKey) {
-    lastSentKey = key;
-    send(state);
-  }
+function stateKey(state) {
+  return state.type === "stop"
+    ? "stop"
+    : `${state.videoId}|${state.title}|${state.playing}`;
 }
 
-// Poll periodically to catch play/pause and SPA navigation changes
-pollTimer = setInterval(tick, POLL_MS);
+// Heartbeat: fires every HEARTBEAT_MS regardless of whether anything
+// changed, so the timestamp/progress the relay sees stays fresh.
+function sendHeartbeat() {
+  const state = collectState();
+  lastKey = stateKey(state);
+  rawSend(state);
+}
 
-// YouTube fires these custom events on client-side navigation
-document.addEventListener("yt-navigate-finish", () => {
-  lastSentKey = null;
-  setTimeout(tick, 500); // give the DOM a moment to update title/video element
-});
+// Direct send: used for discrete events (video change, play, pause,
+// entering a video). Always includes the current timestamp.
+// `force` bypasses the MIN_EVENT_GAP_MS floor (used for things like the
+// very first send after connecting, or a genuine video change).
+function sendDirect(force = false) {
+  const state = collectState();
+  const key = stateKey(state);
+
+  const elapsedSinceLastSend = Date.now() - lastSentAt;
+  if (!force && elapsedSinceLastSend < MIN_EVENT_GAP_MS) {
+    // Too soon after the last send; the next heartbeat (max 5s away)
+    // will pick up this state anyway, but if the key actually changed
+    // we still want it to go out once the floor clears.
+    if (key !== lastKey) {
+      setTimeout(() => sendDirect(true), MIN_EVENT_GAP_MS - elapsedSinceLastSend);
+    }
+    return;
+  }
+
+  lastKey = key;
+  rawSend(state);
+}
+
+function resetHeartbeat() {
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
+  heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_MS);
+}
+
+function attachVideoListeners() {
+  const video = document.querySelector("video");
+  if (!video || video === currentVideoEl) return;
+
+  currentVideoEl = video;
+  video.addEventListener("play", () => sendDirect(true));
+  video.addEventListener("pause", () => sendDirect(true));
+  video.addEventListener("seeked", () => sendDirect(true));
+}
 
 // Tell the relay to clear presence when the tab/page is closed
 window.addEventListener("beforeunload", () => {
-  send({ type: "stop" });
+  rawSend({ type: "stop" });
 });
 
+// YouTube fires this custom event on client-side navigation (new video,
+// or leaving /watch entirely)
+document.addEventListener("yt-navigate-finish", () => {
+  lastKey = null;
+  setTimeout(() => {
+    attachVideoListeners();
+    sendDirect(true); // video change -> always send immediately
+  }, 500); // give the DOM a moment to update title/video element
+});
+
+// Initial load (e.g. page opened directly on a /watch URL)
+attachVideoListeners();
+sendDirect(true);
+resetHeartbeat();
 connect();
