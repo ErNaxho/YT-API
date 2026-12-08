@@ -1,50 +1,60 @@
 // YouTube Discord Presence - content script
-// Watches the current YouTube tab and streams video state to a local relay
-// (relay.py) over WebSocket, which pushes it into Discord Rich Presence.
+// Watches the current YouTube tab and reports video state to background.js,
+// which forwards it to the local relay (relay.py) and Discord Rich Presence.
 
-const RELAY_URL = "ws://127.0.0.1:13337";
+// Content scripts can't reliably open a localhost WebSocket from youtube.com
+// (Chrome's local-network restrictions, Firefox's page CSP), so the socket
+// lives in background.js and this script only reports state to it.
 const HEARTBEAT_MS = 5000;   // periodic "keep timestamp in sync" send
 const MIN_EVENT_GAP_MS = 3000; // floor between event-triggered direct sends
+const RECONNECT_MS = 1000;
 
-let ws = null;
-let wsReady = false;
+let port = null;
 let heartbeatTimer = null;
 let lastSentAt = 0;
 let lastKey = null; // dedupe key, only used to know if state actually changed
 let currentVideoEl = null;
+let extensionGone = false;
 
 function connect() {
+  if (extensionGone) return;
   try {
-    ws = new WebSocket(RELAY_URL);
+    port = chrome.runtime.connect({ name: "ytdc" });
   } catch (e) {
-    scheduleReconnect();
+    // "Extension context invalidated": the extension was reloaded or
+    // removed; this copy of the script is orphaned, so shut it down.
+    shutdown();
     return;
   }
 
-  ws.onopen = () => {
-    wsReady = true;
-    lastKey = null;
-    // fresh connection -> send current state right away
-    sendDirect(true);
-  };
-
-  ws.onclose = () => {
-    wsReady = false;
-    scheduleReconnect();
-  };
-
-  ws.onerror = () => {
-    // onclose will fire right after; just let that handle reconnect
-  };
+  port.onDisconnect.addListener(() => {
+    port = null;
+    // Chrome stops idle service workers and Firefox unloads idle event
+    // pages; reconnecting wakes the background script back up.
+    setTimeout(() => {
+      connect();
+      lastKey = null;
+      sendDirect(true);
+    }, RECONNECT_MS);
+  });
 }
 
-function scheduleReconnect() {
-  setTimeout(connect, 3000);
+function shutdown() {
+  extensionGone = true;
+  port = null;
+  if (heartbeatTimer) clearInterval(heartbeatTimer);
 }
 
 function rawSend(payload) {
-  if (!wsReady || ws.readyState !== WebSocket.OPEN) return false;
-  ws.send(JSON.stringify(payload));
+  if (extensionGone) return false;
+  if (!port) connect();
+  if (!port) return false;
+  try {
+    port.postMessage(payload);
+  } catch (e) {
+    port = null;
+    return false;
+  }
   lastSentAt = Date.now();
   return true;
 }
@@ -148,10 +158,8 @@ function attachVideoListeners() {
   video.addEventListener("seeked", () => sendDirect(true));
 }
 
-// Tell the relay to clear presence when the tab/page is closed
-window.addEventListener("beforeunload", () => {
-  rawSend({ type: "stop" });
-});
+// Closing the tab or leaving YouTube disconnects the port, and
+// background.js clears the presence when that happens.
 
 // YouTube fires this custom event on client-side navigation (new video,
 // or leaving /watch entirely)
@@ -164,7 +172,7 @@ document.addEventListener("yt-navigate-finish", () => {
 });
 
 // Initial load (e.g. page opened directly on a /watch URL)
+connect();
 attachVideoListeners();
 sendDirect(true);
 resetHeartbeat();
-connect();

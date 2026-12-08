@@ -4,7 +4,8 @@ Shows the YouTube video you're watching as your Discord status: title, thumbnail
 a "Watching / Paused" state, elapsed time, and a "Watch on YouTube" button.
 
 Two pieces:
-- `content.js` + `manifest.json` — browser extension that reads the YouTube tab
+- `ext/` — browser extension (Chrome, Edge, Opera GX, Firefox 121+).
+  `content.js` reads the YouTube tab; `background.js` forwards it to the relay
 - `relay.py` — local script that receives that and pushes it to Discord via IPC
 
 Rich Presence only works through the **Discord desktop app** (not the browser
@@ -49,11 +50,15 @@ YT_API_KEY=YOUR_YOUTUBE_API_KEY_HERE
 Your folder should look something like:
 
 ```
-youtube-discord-presence/
-├── content.js
-├── manifest.json
-├── relay.py
-├── .env
+YT-API/
+├── ext/
+│   ├── manifest.json
+│   ├── background.js
+│   ├── content.js
+│   └── icons/
+├── relay/
+│   ├── relay.py
+│   └── .env
 └── README.md
 ```
 
@@ -73,13 +78,16 @@ Works the same way (unpacked/temporary load) in Chrome, Edge, Opera GX, and Fire
 1. Go to `chrome://extensions` (or `opera://extensions` in Opera GX,
    `edge://extensions` in Edge)
 2. Enable "Developer mode" (top right)
-3. Click "Load unpacked" and select this folder
-   (`youtube-discord-presence`)
+3. Click "Load unpacked" and select the `ext` folder
 
 **Firefox:**
 1. Go to `about:debugging#/runtime/this-firefox`
 2. Click "Load Temporary Add-on"
-3. Select `manifest.json` inside this folder
+3. Select `ext/manifest.json`
+
+Firefox 121 or newer is required. The extension needs access to youtube.com.
+If Firefox doesn't grant that automatically, open `about:addons`, click ytdc
+-> Permissions, and allow it.
 
 > Firefox's "Load Temporary Add-on" unloads the extension when you close
 > Firefox — you'll need to reload it next time. Chromium browsers keep it
@@ -118,9 +126,13 @@ Discord fetches/caches external image URLs for Rich Presence, so the first
 load can take a few seconds. Give it a moment before assuming it's broken.
 
 **Presence doesn't clear**
-Occasionally Chrome kills the tab process before the extension can send its
-disconnect event. Reloading the YouTube tab or restarting `relay.py` clears
-it.
+Closing the tab or leaving YouTube clears it automatically. If it ever gets
+stuck, reloading the YouTube tab or restarting `relay.py` clears it.
+
+**Several YouTube tabs open**
+The tab that most recently started playing owns the presence. Other tabs
+(paused videos, the homepage) don't override it until that tab stops or
+closes.
 
 ## Notes
 
@@ -133,11 +145,15 @@ it.
 ## Project Structure
 
 ```
-youtube-discord-presence/
-├── content.js
-├── manifest.json
-├── relay.py
-├── .env
+YT-API/
+├── ext/
+│   ├── manifest.json
+│   ├── background.js
+│   ├── content.js
+│   └── icons/
+├── relay/
+│   ├── relay.py
+│   └── .env
 └── README.md
 ```
 
