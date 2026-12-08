@@ -59,6 +59,9 @@ Application ID and YouTube API key, then saves them to a `.env` file next to
 `relay.py` (or next to the built executable). After that it starts straight away. If a
 key is ever missing or blank, it asks again for just that one.
 
+To change a key later, use **Change API Keys** in the tray icon's menu. The
+relay applies the new keys right away, no restart needed.
+
 You can also create or edit `.env` by hand:
 
 ```env

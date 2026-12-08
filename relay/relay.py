@@ -11,7 +11,7 @@ import requests
 import websockets
 from pypresence import Presence, PipeClosed, InvalidID
 from PIL import Image, ImageDraw
-from dotenv import load_dotenv, set_key
+from dotenv import dotenv_values, load_dotenv, set_key
 
 HOST = "127.0.0.1"
 PORT = 13337
@@ -57,14 +57,19 @@ def _validate(name: str, value: str):
     return None
 
 
-def _prompt_gui(missing):
-    """Show one window with a field per missing key. Returns {name: value},
-    or None if the user closed the window."""
+_SETUP_TEXT = "Enter your keys to finish setting up.\nThey're saved to .env, so you only do this once."
+
+
+def _prompt_gui(missing, initial=None, title="YT Discord Relay - setup", intro=_SETUP_TEXT,
+                cancel_label="Quit", save_label="Save & start"):
+    """Show one window with a field per key. `initial` pre-fills the fields.
+    Returns {name: value}, or None if the user closed the window."""
     import tkinter as tk
 
+    initial = initial or {}
     result = {}
     root = tk.Tk()
-    root.title("YT Discord Relay - setup")
+    root.title(title)
     root.resizable(False, False)
     try:
         root.iconphoto(True, tk.PhotoImage(file=os.path.join(_base_dir, "icon.png")))
@@ -73,14 +78,14 @@ def _prompt_gui(missing):
 
     frame = tk.Frame(root, padx=16, pady=14)
     frame.pack()
-    tk.Label(frame, text="Enter your keys to finish setting up.\nThey're saved to .env, so you only do this once.",
-             justify="left").grid(row=0, column=0, sticky="w", pady=(0, 10))
+    tk.Label(frame, text=intro, justify="left").grid(row=0, column=0, sticky="w", pady=(0, 10))
 
     entries = {}
     row = 1
     for name, label, hint in missing:
         tk.Label(frame, text=label + ":", font=("TkDefaultFont", 10, "bold")).grid(row=row, column=0, sticky="w")
         entry = tk.Entry(frame, width=48)
+        entry.insert(0, initial.get(name, ""))
         entry.grid(row=row + 1, column=0, sticky="we")
         tk.Label(frame, text=hint, fg="gray40").grid(row=row + 2, column=0, sticky="w", pady=(0, 8))
         entries[name] = entry
@@ -102,10 +107,11 @@ def _prompt_gui(missing):
 
     buttons = tk.Frame(frame)
     buttons.grid(row=row + 1, column=0, sticky="e", pady=(6, 0))
-    tk.Button(buttons, text="Quit", command=root.destroy).pack(side="left", padx=(0, 6))
-    tk.Button(buttons, text="Save & start", command=submit, default="active").pack(side="left")
+    tk.Button(buttons, text=cancel_label, command=root.destroy).pack(side="left", padx=(0, 6))
+    tk.Button(buttons, text=save_label, command=submit, default="active").pack(side="left")
 
     root.bind("<Return>", submit)
+    root.bind("<Escape>", lambda e: root.destroy())
     entries[missing[0][0]].focus_set()
     root.eval("tk::PlaceWindow . center")
     root.mainloop()
@@ -153,6 +159,32 @@ def ensure_config():
         os.environ[name] = value
     log(f"[relay] Saved config to {ENV_PATH}")
 
+
+# Exit codes for `relay.py --setup` (the "Change API Keys" tray window)
+SETUP_SAVED, SETUP_CANCELLED, SETUP_NO_GUI = 0, 1, 2
+
+
+def change_keys_dialog():
+    """Entry point for `relay.py --setup`: edit every key, pre-filled with
+    the current values. Runs in its own process, launched from the tray."""
+    current = dotenv_values(ENV_PATH) if os.path.exists(ENV_PATH) else {}
+    try:
+        values = _prompt_gui(
+            REQUIRED_KEYS, initial=current, title="YT Discord Relay - change API keys",
+            intro="Change your keys below. The relay picks them up as soon as you save.",
+            cancel_label="Cancel", save_label="Save")
+    except Exception as e:
+        log(f"[relay] Can't show the change-keys window ({e}).")
+        return SETUP_NO_GUI
+    if not values:
+        return SETUP_CANCELLED
+    for name, value in values.items():
+        set_key(ENV_PATH, name, value, quote_mode="never")
+    return SETUP_SAVED
+
+
+if __name__ == "__main__" and "--setup" in sys.argv[1:]:
+    sys.exit(change_keys_dialog())
 
 ensure_config()
 CLIENT_ID = os.getenv("CLIENT_ID")
@@ -437,6 +469,74 @@ async def main():
 
 
 # ---------------------------------------------------------------------
+# Changing API keys while running
+# ---------------------------------------------------------------------
+
+_change_keys_lock = threading.Lock()
+
+
+def apply_new_keys():
+    """Re-read .env and switch to the new keys without restarting."""
+    global CLIENT_ID, YT_API_KEY, rpc, rpc_connected, _last_rpc_update_ts
+    values = dotenv_values(ENV_PATH)
+    new_client_id = (values.get("CLIENT_ID") or "").strip()
+    new_yt_key = (values.get("YT_API_KEY") or "").strip()
+
+    if new_yt_key != YT_API_KEY:
+        YT_API_KEY = new_yt_key
+        os.environ["YT_API_KEY"] = new_yt_key
+        _video_cache.clear()
+        _channel_cache.clear()
+        log("[relay] YouTube API key updated.")
+
+    if new_client_id != CLIENT_ID:
+        CLIENT_ID = new_client_id
+        os.environ["CLIENT_ID"] = new_client_id
+        with _rpc_lock:
+            try:
+                if rpc_connected:
+                    rpc.clear()
+                rpc.close()
+            except Exception:
+                pass
+            rpc = Presence(CLIENT_ID)
+            rpc_connected = False
+            # let the next heartbeat from the extension (<=5s) go straight out
+            _last_rpc_update_ts = 0.0
+        log("[relay] Discord Application ID updated; reconnecting on the next update.")
+
+
+def _self_command(*args):
+    """Command line that starts this relay again (script or built executable)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *args]
+    return [sys.executable, os.path.abspath(__file__), *args]
+
+
+def _run_change_keys():
+    if not _change_keys_lock.acquire(blocking=False):
+        return  # window already open
+    try:
+        code = subprocess.call(_self_command("--setup"))
+        if code == SETUP_SAVED:
+            apply_new_keys()
+        elif code == SETUP_NO_GUI:
+            log(f"[relay] Opening {ENV_PATH} to edit by hand instead; "
+                f"restart the relay after saving it.")
+            open_path(ENV_PATH)
+    except Exception as e:
+        log(f"[relay] Change API keys failed: {e}")
+    finally:
+        _change_keys_lock.release()
+
+
+def _change_keys(icon=None, item=None):
+    # Run in its own thread: the window is a separate process, and waiting
+    # for it here would freeze the tray menu.
+    threading.Thread(target=_run_change_keys, daemon=True).start()
+
+
+# ---------------------------------------------------------------------
 # System tray icon
 # ---------------------------------------------------------------------
 
@@ -518,6 +618,7 @@ def run_tray() -> bool:
         pystray.MenuItem(f"YT Discord Relay · port {PORT}", None, enabled=False),
         # default=True: backends without a menu (plain X11) open the log on click
         pystray.MenuItem("Open log", _open_log, default=True),
+        pystray.MenuItem("Change API Keys", _change_keys),
         pystray.MenuItem("Quit", _quit),
     )
     _tray_icon = pystray.Icon("ytdc-relay", _make_icon_image(), "YT Discord Relay", menu)
