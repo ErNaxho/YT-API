@@ -9,15 +9,15 @@ import websockets
 from pypresence import Presence, PipeClosed, InvalidID
 from PIL import Image, ImageDraw
 import pystray
+from dotenv import load_dotenv, set_key
 
-CLIENT_ID = os.getenv("CLIENT_ID")
-YT_API_KEY = os.getenv("YT_API_KEY")  # required for likes / subscriber count / channel avatar
 HOST = "127.0.0.1"
 PORT = 13337
 
 
 _base_dir = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 LOG_PATH = os.path.join(_base_dir, "relay.log")
+ENV_PATH = os.path.join(_base_dir, ".env")
 
 
 def log(msg: str):
@@ -30,6 +30,131 @@ def log(msg: str):
             f.write(msg + "\n")
     except Exception:
         pass
+
+# ---------------------------------------------------------------------
+# Config (.env) - asks for any missing key on startup and saves it
+# ---------------------------------------------------------------------
+
+# (env var name, label shown to the user, where to get it)
+REQUIRED_KEYS = [
+    ("CLIENT_ID", "Discord Application ID",
+     "discord.com/developers/applications -> your app -> General Information"),
+    ("YT_API_KEY", "YouTube API key",
+     "console.cloud.google.com -> enable YouTube Data API v3 -> Credentials"),
+]
+
+
+def _validate(name: str, value: str):
+    """Return an error message for a bad value, or None if it looks fine."""
+    if not value:
+        return "This field is required."
+    if name == "CLIENT_ID" and not value.isdigit():
+        return "The Application ID should be only numbers."
+    if any(c.isspace() for c in value):
+        return "This value shouldn't contain spaces."
+    return None
+
+
+def _prompt_gui(missing):
+    """Show one window with a field per missing key. Returns {name: value},
+    or None if the user closed the window."""
+    import tkinter as tk
+
+    result = {}
+    root = tk.Tk()
+    root.title("YT Discord Relay - setup")
+    root.resizable(False, False)
+    try:
+        root.iconphoto(True, tk.PhotoImage(file=os.path.join(_base_dir, "icon.png")))
+    except Exception:
+        pass
+
+    frame = tk.Frame(root, padx=16, pady=14)
+    frame.pack()
+    tk.Label(frame, text="Enter your keys to finish setting up.\nThey're saved to .env, so you only do this once.",
+             justify="left").grid(row=0, column=0, sticky="w", pady=(0, 10))
+
+    entries = {}
+    row = 1
+    for name, label, hint in missing:
+        tk.Label(frame, text=label + ":", font=("TkDefaultFont", 10, "bold")).grid(row=row, column=0, sticky="w")
+        entry = tk.Entry(frame, width=48)
+        entry.grid(row=row + 1, column=0, sticky="we")
+        tk.Label(frame, text=hint, fg="gray40").grid(row=row + 2, column=0, sticky="w", pady=(0, 8))
+        entries[name] = entry
+        row += 3
+
+    error = tk.Label(frame, text="", fg="red")
+    error.grid(row=row, column=0, sticky="w")
+
+    def submit(event=None):
+        for name, label, _ in missing:
+            value = entries[name].get().strip()
+            problem = _validate(name, value)
+            if problem:
+                error.config(text=f"{label}: {problem}")
+                entries[name].focus_set()
+                return
+            result[name] = value
+        root.destroy()
+
+    buttons = tk.Frame(frame)
+    buttons.grid(row=row + 1, column=0, sticky="e", pady=(6, 0))
+    tk.Button(buttons, text="Quit", command=root.destroy).pack(side="left", padx=(0, 6))
+    tk.Button(buttons, text="Save & start", command=submit, default="active").pack(side="left")
+
+    root.bind("<Return>", submit)
+    entries[missing[0][0]].focus_set()
+    root.eval("tk::PlaceWindow . center")
+    root.mainloop()
+    return result if len(result) == len(missing) else None
+
+
+def _prompt_console(missing):
+    result = {}
+    for name, label, hint in missing:
+        print(f"{label} ({hint})")
+        while True:
+            value = input(f"{label}: ").strip()
+            problem = _validate(name, value)
+            if not problem:
+                break
+            print(f"  {problem}")
+        result[name] = value
+    return result
+
+
+def ensure_config():
+    """Load .env, ask for any missing/empty key, save the answers back."""
+    load_dotenv(ENV_PATH)
+    missing = [k for k in REQUIRED_KEYS if not os.getenv(k[0], "").strip()]
+    if not missing:
+        return
+
+    log(f"[relay] Missing config: {', '.join(k[0] for k in missing)} - asking for it.")
+    try:
+        values = _prompt_gui(missing)
+    except Exception as e:
+        # No display / tkinter not installed - fall back to the terminal if there is one.
+        if not (sys.stdin and sys.stdin.isatty()):
+            log(f"[relay] Can't show the setup window ({e}) and there's no terminal. "
+                f"Add {', '.join(k[0] for k in missing)} to {ENV_PATH} and restart.")
+            sys.exit(1)
+        values = _prompt_console(missing)
+
+    if not values:
+        log("[relay] Setup cancelled, exiting.")
+        sys.exit(1)
+
+    for name, value in values.items():
+        set_key(ENV_PATH, name, value, quote_mode="never")
+        os.environ[name] = value
+    log(f"[relay] Saved config to {ENV_PATH}")
+
+
+ensure_config()
+CLIENT_ID = os.getenv("CLIENT_ID")
+YT_API_KEY = os.getenv("YT_API_KEY")
 
 rpc = Presence(CLIENT_ID)
 rpc_connected = False

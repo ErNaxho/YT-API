@@ -19,9 +19,9 @@ desktop client needs to be running.
 4. Optionally upload an app icon/cover there — some clients show it as a
    small badge
 
-## 2. Get a YouTube API key (optional)
+## 2. Get a YouTube API key
 
-If you're using the YouTube Data API to fetch video metadata:
+Used for the channel name, avatar, subscriber and like counts:
 
 1. Open https://console.cloud.google.com/
 2. Create or select a project
@@ -34,15 +34,17 @@ If you're using the YouTube Data API to fetch video metadata:
 pip install pypresence websockets python-dotenv
 ```
 
-Create a file named `.env` in the same folder as `relay.py`:
+The first time you run the relay, a setup window asks for your Discord
+Application ID and YouTube API key, then saves them to a `.env` file next to
+`relay.py` (or next to the `.exe`). After that it starts straight away. If a
+key is ever missing or blank, it asks again for just that one.
+
+You can also create or edit `.env` by hand:
 
 ```env
 CLIENT_ID=YOUR_DISCORD_APPLICATION_ID_HERE
 YT_API_KEY=YOUR_YOUTUBE_API_KEY_HERE
 ```
-
-Replace the placeholder values with your actual Discord Application ID and
-YouTube API key. The relay loads these automatically on startup.
 
 Your folder should look something like:
 

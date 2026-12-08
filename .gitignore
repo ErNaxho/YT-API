@@ -16,3 +16,8 @@ relay/build/ytdc/localpycs/pyimod03_ctypes.pyc
 relay/build/ytdc/localpycs/pyimod04_pywin32.pyc
 relay/build/ytdc/localpycs/struct.pyc
 relay/dist/ytdc.exe
+venv/include
+venv/bin
+venv/lib
+venv/lib64
+relay/__pycache__
