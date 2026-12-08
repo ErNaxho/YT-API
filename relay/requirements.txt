@@ -1,0 +1,6 @@
+pypresence
+websockets
+python-dotenv
+requests
+pillow
+pystray

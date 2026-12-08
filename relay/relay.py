@@ -1,5 +1,8 @@
 import asyncio
+import json
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -8,7 +11,6 @@ import requests
 import websockets
 from pypresence import Presence, PipeClosed, InvalidID
 from PIL import Image, ImageDraw
-import pystray
 from dotenv import load_dotenv, set_key
 
 HOST = "127.0.0.1"
@@ -411,7 +413,6 @@ async def handle_client(websocket):
     log("[relay] Extension connected.")
     try:
         async for message in websocket:
-            import json
             try:
                 state = json.loads(message)
             except json.JSONDecodeError:
@@ -452,37 +453,98 @@ def _make_icon_image():
         return img
 
 
-def _open_log(icon, item):
+def open_path(path: str):
+    """Open a file with the OS default app (Windows, macOS, Linux)."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        # A PyInstaller build on Linux sets LD_LIBRARY_PATH to its bundled
+        # libs, which can break the system app xdg-open launches.
+        env = dict(os.environ)
+        orig = env.pop("LD_LIBRARY_PATH_ORIG", None)
+        if getattr(sys, "frozen", False):
+            env.pop("LD_LIBRARY_PATH", None)
+            if orig:
+                env["LD_LIBRARY_PATH"] = orig
+        subprocess.Popen(["xdg-open", path], env=env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _open_log(icon=None, item=None):
     try:
-        os.startfile(LOG_PATH)
+        open_path(LOG_PATH)
     except Exception as e:
         log(f"[relay] Could not open log: {e}")
 
 
-def _quit(icon, item):
-    log("[relay] Exiting via tray icon.")
+_tray_icon = None
+
+
+def shutdown(reason: str):
+    log(f"[relay] Exiting ({reason}).")
     try:
         if rpc_connected:
             with _rpc_lock:
                 rpc.clear()
     except Exception:
         pass
-    icon.stop()
+    try:
+        if _tray_icon:
+            _tray_icon.stop()
+    except Exception:
+        pass
     os._exit(0)
 
 
-def run_tray():
-    image = _make_icon_image()
+def _quit(icon, item):
+    shutdown("tray icon")
+
+
+def run_tray() -> bool:
+    """Show the tray icon and block until quit. Returns False if this system
+    can't show a tray icon, so the caller can keep running without one."""
+    global _tray_icon
+    try:
+        # Importing pystray picks a backend and, on Linux, connects to the
+        # display - it raises when there is none (SSH, headless, no tray).
+        import pystray
+    except Exception as e:
+        log(f"[relay] No tray icon available ({e}). Running without it; press Ctrl+C to quit.")
+        return False
+
     menu = pystray.Menu(
         pystray.MenuItem(f"YT Discord Relay · port {PORT}", None, enabled=False),
-        pystray.MenuItem("Open log", _open_log),
+        # default=True: backends without a menu (plain X11) open the log on click
+        pystray.MenuItem("Open log", _open_log, default=True),
         pystray.MenuItem("Quit", _quit),
     )
-    icon = pystray.Icon("ytdc-relay", image, "YT Discord Relay", menu)
-    icon.run()  # blocks; keeps the process alive
+    _tray_icon = pystray.Icon("ytdc-relay", _make_icon_image(), "YT Discord Relay", menu)
+    if not _tray_icon.HAS_MENU:
+        log("[relay] This tray backend has no menu: click the icon to open the log, "
+            "Ctrl+C to quit. Install PyGObject for the full menu (see README).")
+    try:
+        _tray_icon.run()  # blocks; keeps the process alive
+    except Exception as e:
+        log(f"[relay] Tray icon failed ({e}). Running without it; press Ctrl+C to quit.")
+        _tray_icon = None
+        return False
+    return True
 
 
 if __name__ == "__main__":
+    # Ctrl+C in the terminal, or `kill` / logout on Linux: clear presence first.
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, lambda *_: shutdown("signal"))
+        except (ValueError, OSError):
+            pass
+
     relay_thread = threading.Thread(target=lambda: asyncio.run(main()), daemon=True)
     relay_thread.start()
-    run_tray()
+    if not run_tray():
+        # No tray: keep the main thread alive in short sleeps so Ctrl+C
+        # still gets through.
+        while relay_thread.is_alive():
+            relay_thread.join(0.5)

@@ -21,3 +21,6 @@ venv/bin
 venv/lib
 venv/lib64
 relay/__pycache__
+# PyInstaller output on any OS (Windows .exe or Linux binary)
+relay/build/
+relay/dist/

@@ -31,13 +31,32 @@ Used for the channel name, avatar, subscriber and like counts:
 
 ## 3. Set up the relay
 
+The relay runs on Windows and Linux (macOS should work too, but it's untested).
+
 ```bash
-pip install pypresence websockets python-dotenv
+pip install -r relay/requirements.txt
 ```
+
+**Linux extras:**
+- The setup window needs Tk: `sudo apt install python3-tk` (Debian/Ubuntu),
+  `sudo dnf install python3-tkinter` (Fedora). Without it, the relay asks
+  for the keys in the terminal instead.
+- For the tray icon's right-click menu (Open log / Quit), install PyGObject
+  and AppIndicator. Without them the tray icon still shows, but clicking it
+  only opens the log; quit with Ctrl+C.
+  ```bash
+  sudo apt install libgirepository-2.0-dev libcairo2-dev gir1.2-ayatanaappindicator3-0.1
+  pip install PyGObject
+  ```
+  On GNOME you also need the AppIndicator extension (Ubuntu ships it
+  enabled; on other distros install "AppIndicator and KStatusNotifierItem
+  Support").
+- Discord installed as a Flatpak or Snap works too. The relay finds its
+  socket automatically.
 
 The first time you run the relay, a setup window asks for your Discord
 Application ID and YouTube API key, then saves them to a `.env` file next to
-`relay.py` (or next to the `.exe`). After that it starts straight away. If a
+`relay.py` (or next to the built executable). After that it starts straight away. If a
 key is ever missing or blank, it asks again for just that one.
 
 You can also create or edit `.env` by hand:
@@ -65,10 +84,13 @@ YT-API/
 Run it:
 
 ```bash
-python relay.py
+python relay/relay.py
 ```
 
-Leave this running in the background while you use Discord.
+Leave this running in the background while you use Discord. It sits in the
+system tray (Quit is in its menu); with no tray available it runs in the
+terminal, and Ctrl+C stops it. Either way it clears your Discord status on
+the way out.
 
 ## 4. Load the browser extension
 
