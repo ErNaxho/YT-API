@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -15,6 +16,16 @@ from dotenv import dotenv_values, load_dotenv, set_key
 
 HOST = "127.0.0.1"
 PORT = 13337
+
+# Only the browser extension may connect. Browsers send the page's origin
+# with every WebSocket and websites can't fake it, so without this check any
+# site you visit could set your Discord status (and its button link).
+# The extension connects from its background script, whose origin is
+# moz-extension://<id> in Firefox and chrome-extension://<id> in Chromium
+# browsers. The id differs per install, so only the scheme is checked.
+ALLOWED_ORIGINS = [re.compile(r"^(moz|chrome)-extension://[^/]+$")]
+
+YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 _base_dir = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
@@ -341,7 +352,13 @@ def update_presence(state: dict):
     if not rpc_connected:
         return
 
-    video_id = state["videoId"]
+    video_id = state.get("videoId")
+    if not isinstance(video_id, str) or not YOUTUBE_ID.match(video_id):
+        log(f"[relay] Ignoring update with an invalid video id: {video_id!r}")
+        return
+    # Built here rather than taken from the message, so the button can only
+    # ever point at a YouTube video.
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
     title = state["title"][:128] if state["title"] else "YouTube video"
     thumbnail = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
     playing = state["playing"]
@@ -403,7 +420,7 @@ def update_presence(state: dict):
         large_image=thumbnail,
         large_text=title,
         start=current_start_ts if playing else None,
-        buttons=[{"label": "Watch on YouTube", "url": state["url"]}],
+        buttons=[{"label": "Watch on YouTube", "url": watch_url}],
     )
     if small_image:
         payload["small_image"] = small_image
@@ -463,7 +480,7 @@ async def handle_client(websocket):
 
 async def main():
     await asyncio.to_thread(ensure_rpc)
-    async with websockets.serve(handle_client, HOST, PORT):
+    async with websockets.serve(handle_client, HOST, PORT, origins=ALLOWED_ORIGINS):
         log(f"[relay] Listening on ws://{HOST}:{PORT}")
         await asyncio.Future()  # run forever
 
