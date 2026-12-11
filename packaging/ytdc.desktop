@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=YT Discord Relay
+GenericName=Discord Rich Presence for YouTube
+Comment=Show the YouTube video you're watching in your Discord status
+Exec=ytdc
+Icon=ytdc
+Terminal=false
+Categories=Network;AudioVideo;
+Keywords=youtube;discord;presence;
+StartupNotify=false

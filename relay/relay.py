@@ -1,7 +1,9 @@
 import asyncio
 import json
 import os
+import hashlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,9 +30,42 @@ ALLOWED_ORIGINS = [re.compile(r"^(moz|chrome)-extension://[^/]+$")]
 YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
-_base_dir = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
-LOG_PATH = os.path.join(_base_dir, "relay.log")
-ENV_PATH = os.path.join(_base_dir, ".env")
+APP_NAME = "ytdc"
+FIREFOX_ADDON_URL = "https://addons.mozilla.org/firefox/addon/ytdc-presence/"
+
+_frozen = getattr(sys, "frozen", False)  # running as a PyInstaller build
+_program_dir = os.path.dirname(sys.executable if _frozen else os.path.abspath(__file__))
+
+# Files shipped with the app (icon, browser extension). In a build they're
+# unpacked to PyInstaller's folder; from source they sit next to relay.py.
+RESOURCE_DIR = getattr(sys, "_MEIPASS", _program_dir)
+
+
+def _user_data_dir() -> str:
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    elif sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, APP_NAME)
+
+
+def _pick_data_dir() -> str:
+    """Where .env and relay.log live. Running from source, or a portable build
+    that already has a .env next to it: that folder, as before. Otherwise the
+    user's config folder, because an installed app's folder is read-only
+    (/opt for the .deb, a temporary mount for the AppImage)."""
+    if not _frozen or os.path.isfile(os.path.join(_program_dir, ".env")):
+        return _program_dir
+    return _user_data_dir()
+
+
+DATA_DIR = _pick_data_dir()
+os.makedirs(DATA_DIR, exist_ok=True)
+LOG_PATH = os.path.join(DATA_DIR, "relay.log")
+ENV_PATH = os.path.join(DATA_DIR, ".env")
+ICON_PATH = os.path.join(RESOURCE_DIR, "icon.png")
 
 
 def log(msg: str):
@@ -83,7 +118,7 @@ def _prompt_gui(missing, initial=None, title="YT Discord Relay - setup", intro=_
     root.title(title)
     root.resizable(False, False)
     try:
-        root.iconphoto(True, tk.PhotoImage(file=os.path.join(_base_dir, "icon.png")))
+        root.iconphoto(True, tk.PhotoImage(file=ICON_PATH))
     except Exception:
         pass
 
@@ -479,10 +514,17 @@ async def handle_client(websocket):
 
 
 async def main():
+    try:
+        server = await websockets.serve(handle_client, HOST, PORT, origins=ALLOWED_ORIGINS)
+    except OSError as e:
+        # Usually a second copy started from the app menu; the first one
+        # keeps working, so this one just leaves.
+        log(f"[relay] Port {PORT} is already in use ({e}). "
+            f"The relay is probably running already; exiting.")
+        os._exit(1)
+    log(f"[relay] Listening on ws://{HOST}:{PORT}")
     await asyncio.to_thread(ensure_rpc)
-    async with websockets.serve(handle_client, HOST, PORT, origins=ALLOWED_ORIGINS):
-        log(f"[relay] Listening on ws://{HOST}:{PORT}")
-        await asyncio.Future()  # run forever
+    await server.serve_forever()
 
 
 # ---------------------------------------------------------------------
@@ -525,7 +567,7 @@ def apply_new_keys():
 
 def _self_command(*args):
     """Command line that starts this relay again (script or built executable)."""
-    if getattr(sys, "frozen", False):
+    if _frozen:
         return [sys.executable, *args]
     return [sys.executable, os.path.abspath(__file__), *args]
 
@@ -554,13 +596,58 @@ def _change_keys(icon=None, item=None):
 
 
 # ---------------------------------------------------------------------
+# Browser extension
+# ---------------------------------------------------------------------
+
+def _folder_digest(folder: str) -> str:
+    h = hashlib.sha256()
+    for root, dirs, names in os.walk(folder):
+        dirs.sort()
+        for name in sorted(names):
+            full = os.path.join(root, name)
+            h.update(os.path.relpath(full, folder).encode() + b"\0")
+            with open(full, "rb") as f:
+                h.update(f.read())
+    return h.hexdigest()
+
+
+def extension_dir() -> str:
+    """Folder to pick in Chrome/Edge/Opera's "Load unpacked". A build keeps a
+    copy in the data folder, because its own folder can vanish (the AppImage
+    mount changes every run) or be replaced by an update; the copy is
+    refreshed whenever the bundled extension changes."""
+    if not _frozen:
+        return os.path.abspath(os.path.join(_program_dir, os.pardir, "ext"))
+    bundled = os.path.join(RESOURCE_DIR, "extension")
+    copy = os.path.join(DATA_DIR, "extension")
+    if not os.path.isdir(copy) or _folder_digest(copy) != _folder_digest(bundled):
+        shutil.rmtree(copy, ignore_errors=True)
+        shutil.copytree(bundled, copy)
+        log(f"[relay] Extension copied to {copy}")
+    return copy
+
+
+def _open_extension_folder(icon=None, item=None):
+    try:
+        open_path(extension_dir())
+    except Exception as e:
+        log(f"[relay] Could not open the extension folder: {e}")
+
+
+def _open_firefox_addon(icon=None, item=None):
+    try:
+        open_path(FIREFOX_ADDON_URL)
+    except Exception as e:
+        log(f"[relay] Could not open {FIREFOX_ADDON_URL}: {e}")
+
+
+# ---------------------------------------------------------------------
 # System tray icon
 # ---------------------------------------------------------------------
 
 def _make_icon_image():
-    icon_path = os.path.join(_base_dir, "icon.png")
     try:
-        return Image.open(icon_path).convert("RGBA")
+        return Image.open(ICON_PATH).convert("RGBA")
     except Exception as e:
         log(f"[relay] Could not load icon.png ({e}), using fallback icon.")
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
@@ -571,7 +658,7 @@ def _make_icon_image():
 
 
 def open_path(path: str):
-    """Open a file with the OS default app (Windows, macOS, Linux)."""
+    """Open a file, folder or URL with the OS default app (Windows, macOS, Linux)."""
     if sys.platform == "win32":
         os.startfile(path)
     elif sys.platform == "darwin":
@@ -619,6 +706,22 @@ def _quit(icon, item):
     shutdown("tray icon")
 
 
+def _route_signals_through_glib(icon):
+    """The GTK/AppIndicator tray backends sit in GLib's main loop, where
+    Python's own signal handlers never get to run, and pystray resets Ctrl+C
+    to "just die" when it starts. Either way Ctrl+C or `kill` would end the
+    relay without clearing the Discord status, so let GLib deliver them.
+    Called from the tray's setup callback, i.e. after pystray's reset."""
+    if not type(icon).__module__.endswith(("_appindicator", "_gtk")):
+        return
+    try:
+        from gi.repository import GLib
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, lambda *_: shutdown("signal"))
+    except Exception as e:
+        log(f"[relay] Could not hook Ctrl+C into the tray loop: {e}")
+
+
 def run_tray() -> bool:
     """Show the tray icon and block until quit. Returns False if this system
     can't show a tray icon, so the caller can keep running without one."""
@@ -636,14 +739,25 @@ def run_tray() -> bool:
         # default=True: backends without a menu (plain X11) open the log on click
         pystray.MenuItem("Open log", _open_log, default=True),
         pystray.MenuItem("Change API Keys", _change_keys),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Get Firefox extension", _open_firefox_addon),
+        pystray.MenuItem("Open Chrome extension folder", _open_extension_folder),
+        pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit", _quit),
     )
     _tray_icon = pystray.Icon("ytdc-relay", _make_icon_image(), "YT Discord Relay", menu)
     if not _tray_icon.HAS_MENU:
         log("[relay] This tray backend has no menu: click the icon to open the log, "
             "Ctrl+C to quit. Install PyGObject for the full menu (see README).")
+    def setup(icon):
+        icon.visible = True  # what pystray does when no setup is given
+        _route_signals_through_glib(icon)
+
     try:
-        _tray_icon.run()  # blocks; keeps the process alive
+        _tray_icon.run(setup=setup)  # blocks; keeps the process alive
+    except KeyboardInterrupt:
+        # PyGObject turns Ctrl+C inside the GTK loop into this exception
+        shutdown("signal")
     except Exception as e:
         log(f"[relay] Tray icon failed ({e}). Running without it; press Ctrl+C to quit.")
         _tray_icon = None

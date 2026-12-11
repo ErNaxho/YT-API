@@ -32,7 +32,22 @@ Used for the channel name, avatar, subscriber and like counts:
 3. Enable **YouTube Data API v3**
 4. Create an API key and copy it
 
-## 3. Set up the relay
+## 3. Install the relay
+
+### Ready-made builds
+
+Everything is bundled (Python, the tray menu, the keys window, the icon and
+the browser extension); you only need the Discord desktop app. Download from
+the [Releases page](https://github.com/ErNaxho/YT-API/releases):
+
+- **Windows:** `ytdc.exe`. Run it; no install needed.
+- **Debian / Ubuntu:** `ytdc_<version>_amd64.deb`. Install it with
+  `sudo apt install ./ytdc_<version>_amd64.deb`, then start **YT Discord
+  Relay** from the app menu (or run `ytdc`).
+- **Any other Linux:** `ytdc-<version>-x86_64.AppImage`. Make it executable
+  (`chmod +x ytdc-*.AppImage`) and run it.
+
+### From source
 
 Requires Python 3. Tested on Windows and Linux; macOS should work but is
 untested.
@@ -42,18 +57,34 @@ pip install -r relay/requirements.txt
 python relay/relay.py
 ```
 
-The first time it runs, a setup window asks for your Discord Application ID
-and YouTube API key, and saves them to `relay/.env`. After that it starts
-straight away. If a key is ever missing or blank, it asks again for just
-that one.
+On Linux, see [Linux extras](#linux-extras) for the tray menu.
+
+### First run
+
+A setup window asks for your Discord Application ID and YouTube API key,
+and saves them to a `.env` file. After that it starts straight away. If a
+key is ever missing or blank, it asks again for just that one.
+
+Where `.env` and the log (`relay.log`) are kept:
+
+| Running                            | Folder                           |
+|------------------------------------|----------------------------------|
+| From source                        | `relay/`, next to `relay.py`     |
+| Windows `.exe`                     | `%APPDATA%\ytdc\`                |
+| `.deb` or AppImage                 | `~/.config/ytdc/`                |
+
+(A Windows `.exe` with a `.env` already next to it keeps using that one.)
 
 The relay then sits in the system tray. Its menu has:
 - **Open log**: opens `relay.log`, which records connections and every update
 - **Change API Keys**: edit your keys. They apply right away, no restart.
+- **Get Firefox extension**: opens the extension's addons.mozilla.org page
+- **Open Chrome extension folder**: the folder to pick in "Load unpacked"
 - **Quit**: clears your Discord status and exits
 
 With no tray available (e.g. over SSH) it runs in the terminal instead;
-Ctrl+C clears your status and stops it.
+Ctrl+C clears your status and stops it. Starting it a second time does
+nothing: the copy already running keeps going.
 
 You can also edit `.env` by hand (restart the relay afterwards):
 
@@ -63,6 +94,9 @@ YT_API_KEY=YOUR_YOUTUBE_API_KEY_HERE
 ```
 
 ### Linux extras
+
+Only needed when running from source or building; the ready-made builds
+include all of this.
 
 - The setup window needs Tk: `sudo apt install python3-tk` (Debian/Ubuntu)
   or `sudo dnf install python3-tkinter` (Fedora). Without it, the relay asks
@@ -85,7 +119,8 @@ YT_API_KEY=YOUR_YOUTUBE_API_KEY_HERE
 1. Go to `chrome://extensions` (`edge://extensions` in Edge,
    `opera://extensions` in Opera GX)
 2. Enable "Developer mode" (top right)
-3. Click "Load unpacked" and select the `ext` folder
+3. Click "Load unpacked" and select the `ext` folder. With a ready-made
+   build, use the folder that tray -> **Open Chrome extension folder** opens.
 
 Chromium browsers keep it loaded until you remove it.
 
@@ -128,40 +163,44 @@ With several YouTube tabs open, the tab that most recently started playing
 controls your status. Other tabs (paused videos, the homepage) can't
 override it until that tab stops or closes.
 
-## Build a standalone executable (optional)
+## Building the packages
 
-To run the relay without Python installed, build it with PyInstaller. It
-can't cross-compile, so build on the system you want the executable for.
+PyInstaller can't cross-compile, so each system builds its own.
 
-**Windows** (makes `relay\dist\ytdc.exe`):
+**On GitHub (Windows and Linux):** the workflow in
+`.github/workflows/build.yml` builds `ytdc.exe`, the `.deb` and the
+AppImage. Run it from the repository's Actions tab ("Build" -> "Run
+workflow") and download the files from the run's Artifacts, or push a tag
+like `v1.2.0` to also publish them as a release. The Linux packages are
+built on Ubuntu 24.04, so they run on it and anything newer.
+
+**Locally on Linux:** with the venv set up as in [From source](#from-source)
+plus PyGObject (see [Linux extras](#linux-extras)):
+
 ```bash
-pip install pyinstaller
-cd relay
-pyinstaller --onefile --windowed --icon icon.ico --name ytdc relay.py
-copy icon.png dist\
+venv/bin/pip install pyinstaller
+packaging/build_linux.sh
 ```
 
-**Linux** (makes `relay/dist/ytdc`):
+It writes `dist/ytdc_<version>_amd64.deb` and
+`dist/ytdc-<version>-x86_64.AppImage` (downloading `appimagetool` into
+`.build-tools/` the first time). The version comes from
+`ext/manifest.json`. Packages built locally only run on your distro version
+and newer.
+
+**Locally on Windows:**
+
 ```bash
-pip install pyinstaller
-cd relay
-pyinstaller --onefile --windowed --name ytdc relay.py
-cp icon.png dist/
+pip install -r relay/requirements.txt pyinstaller
+python -m PyInstaller --onefile --windowed --name ytdc --icon relay/icon.ico --add-data "relay/icon.png;." --add-data "ext;extension" relay/relay.py
 ```
-
-Keep `icon.png` next to the executable. The executable also keeps its `.env`
-and `relay.log` next to itself, so on first run from a new folder it shows
-the setup window again.
-
-On Linux, install PyGObject (see [Linux extras](#linux-extras)) *before*
-building to get the tray menu. A Linux build runs on the distro it was built
-on and newer ones, not older.
 
 ## Troubleshooting
 
 **Rich Presence isn't showing**
 
-Open the log (tray -> **Open log**, or `relay/relay.log`). It says when the
+Open the log (tray -> **Open log**, or `relay.log` in the folder from
+[First run](#first-run)). It says when the
 extension connects and when Discord connects, which tells you which side is
 broken.
 - The relay is running
@@ -197,7 +236,8 @@ stuck, reload the YouTube tab or restart the relay.
 - Everything runs on your computer. The only network calls are the relay
   asking the YouTube Data API for channel and video stats, and Discord
   downloading the thumbnail and avatar.
-- Your keys live in `relay/.env`, which is git-ignored. Don't commit them.
+- Your keys live in `.env` (see [First run](#first-run)). In the repository
+  it's git-ignored; don't commit it.
 
 ## Project structure
 
@@ -213,7 +253,12 @@ YT-API/
 │   ├── requirements.txt
 │   ├── icon.png            tray icon
 │   ├── icon.ico            Windows executable icon
-│   ├── .env                your keys (created on first run)
+│   ├── .env                your keys (created on first run from source)
 │   └── relay.log
+├── packaging/
+│   ├── build_linux.sh      builds the .deb and the AppImage
+│   └── ytdc.desktop        app menu entry
+├── .github/workflows/
+│   └── build.yml           builds Windows + Linux packages on GitHub
 └── README.md
 ```
