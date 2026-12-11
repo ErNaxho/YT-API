@@ -36,16 +36,22 @@ Used for the channel name, avatar, subscriber and like counts:
 
 ### Ready-made builds
 
-Everything is bundled (Python, the tray menu, the keys window, the icon and
-the browser extension); you only need the Discord desktop app. Download from
-the [Releases page](https://github.com/ErNaxho/YT-API/releases):
+No Python needed; you only need the Discord desktop app. Download from the
+[Releases page](https://github.com/ErNaxho/YT-API/releases):
 
-- **Windows:** `ytdc.exe`. Run it; no install needed.
-- **Debian / Ubuntu:** `ytdc_<version>_amd64.deb`. Install it with
-  `sudo apt install ./ytdc_<version>_amd64.deb`, then start **YT Discord
-  Relay** from the app menu (or run `ytdc`).
+- **Windows:** `ytdc.exe`. Everything is inside; just run it.
+- **Debian / Ubuntu (24.04 or newer):** `ytdc_<version>_amd64.deb`. Install
+  it with `sudo apt install ./ytdc_<version>_amd64.deb`, then start **YT
+  Discord Relay** from the app menu (or run `ytdc`). apt installs anything
+  missing.
 - **Any other Linux:** `ytdc-<version>-x86_64.AppImage`. Make it executable
   (`chmod +x ytdc-*.AppImage`) and run it.
+
+The Linux packages bundle Python and the browser extension, but use the
+desktop's own GTK and AppIndicator libraries for the tray, as bundled copies
+clash with newer systems. Desktop installs normally have them; if the tray
+icon has no menu with the AppImage, install GTK 3 and AyatanaAppIndicator
+(on Fedora: `sudo dnf install libayatana-appindicator-gtk3`).
 
 ### From source
 
