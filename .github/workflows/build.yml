@@ -10,6 +10,8 @@
 #
 # Releasing replaces that part's previous release (only the current version
 # of each is kept). The notes list the commits since the previous one.
+# Each version also gets a fixed tag (relay-v1.0.1, extension-v1.2) on the
+# commit it was first released from; it is made once and never moved.
 #
 # "Run workflow" in the Actions tab builds the relay without releasing it;
 # the files are then under that run's Artifacts.
@@ -125,6 +127,7 @@ jobs:
           EOF
           gh release delete relay --yes 2>/dev/null || true  # the previous version; keeps the tag
           gh release create relay out/* --title "Relay $VERSION" --notes-file notes.md --latest
+          packaging/tag_version.sh "relay-v$VERSION"
 
   # ------------------------------------------------------------ extension
   extension-release:
@@ -161,3 +164,4 @@ jobs:
           gh release delete extension --yes 2>/dev/null || true
           # --latest=false: keep "Latest" on the relay, which is what users download
           gh release create extension out/* --title "Extension $VERSION" --notes-file notes.md --latest=false
+          packaging/tag_version.sh "extension-v$VERSION"

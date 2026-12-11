@@ -229,6 +229,12 @@ To release:
 Others who already fetched the old tag need `git fetch --tags --force` to
 see where it moved.
 
+Each version also gets a fixed tag, `relay-v<version>` or
+`extension-v<version>`, on the commit it was first released from. The
+release build creates it; it never moves, so `git checkout relay-v1.0.0`
+always gives that version's code. Moving `relay` again for the same
+version leaves the existing version tag alone.
+
 For the extension, also upload the release's `.zip` to
 [addons.mozilla.org](https://addons.mozilla.org/developers/) as a new
 version. Mozilla won't accept a version number it has seen before.
