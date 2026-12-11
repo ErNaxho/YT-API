@@ -32,7 +32,7 @@ YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 APP_NAME = "ytdc"
 # The relay's own version, separate from the extension's. Releasing: bump
-# it, commit, and move the "relay" tag to that commit; see README "Releases".
+# it, commit, and push a matching tag (relay-v1.0.2); see README "Releases".
 APP_VERSION = "1.0.1"
 FIREFOX_ADDON_URL = "https://addons.mozilla.org/firefox/addon/ytdc-presence/"
 

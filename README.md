@@ -176,8 +176,8 @@ PyInstaller can't cross-compile, so each system builds its own.
 **On GitHub (Windows and Linux):** the workflow in
 `.github/workflows/build.yml` builds `ytdc.exe`, the `.deb` and the
 AppImage. Run it from the repository's Actions tab ("Build" -> "Run
-workflow") and download the files from the run's Artifacts, or move the
-`relay` tag to publish them as a release (see [Releases](#releases)). The
+workflow") and download the files from the run's Artifacts, or push a
+`relay-v*` tag to publish them as a release (see [Releases](#releases)). The
 Linux packages are built on Ubuntu 24.04, so they run on it and anything
 newer.
 
@@ -204,36 +204,38 @@ python -m PyInstaller --onefile --windowed --name ytdc --icon relay/icon.ico --a
 
 ## Releases
 
-The relay and the extension are released separately. Each has one tag that
-points at the commit of its current release, and one release on GitHub
-whose name carries the version:
+The relay and the extension are released separately:
 
-| Part      | Tag         | Release name                  | Version comes from                  | Release contains                |
-|-----------|-------------|-------------------------------|-------------------------------------|---------------------------------|
-| Relay     | `relay`     | Relay `<version>`             | `APP_VERSION` in `relay/relay.py`   | `ytdc.exe`, `.deb`, `.AppImage` |
-| Extension | `extension` | Extension `<version>`         | `"version"` in `ext/manifest.json`  | `ytdc-extension-<version>.zip`  |
+| Part      | Tag                              | Release name          | Version comes from                 | Release contains                |
+|-----------|----------------------------------|-----------------------|------------------------------------|---------------------------------|
+| Relay     | `relay-v<version>`, one per version | Relay `<version>`  | `APP_VERSION` in `relay/relay.py`  | `ytdc.exe`, `.deb`, `.AppImage` |
+| Extension | `extension`, moved each release  | Extension `<version>` | `"version"` in `ext/manifest.json` | `ytdc-extension-<version>.zip`  |
 
-To release:
+**Relay:** every version keeps its own release. To release:
 
-1. Bump the version in the file above, commit and push `main`
-2. Move the tag to that commit and push it, e.g. for the relay:
+1. Bump `APP_VERSION`, commit and push `main`
+2. Tag that commit and push the tag:
    ```bash
-   git tag -f -a relay -m "Relay 1.0.2"
-   git push -f origin relay
+   git tag -a relay-v1.0.2 -m "Relay 1.0.2"
+   git push origin relay-v1.0.2
    ```
-3. GitHub builds everything and replaces the previous release with the new
-   one (the Actions tab shows progress). Only the current version of each
-   part stays on the Releases page; its notes list the commits since the
-   previous release.
+3. GitHub builds everything and creates the release, with the changes
+   since the previous version (the Actions tab shows progress). If the tag
+   doesn't match `APP_VERSION`, the build stops instead of releasing.
 
-Others who already fetched the old tag need `git fetch --tags --force` to
-see where it moved.
+**Extension:** there is only the current release. Bump the version, commit
+and push `main`, then move the tag:
 
-Each version also gets a fixed tag, `relay-v<version>` or
-`extension-v<version>`, on the commit it was first released from. The
-release build creates it; it never moves, so `git checkout relay-v1.0.0`
-always gives that version's code. Moving `relay` again for the same
-version leaves the existing version tag alone.
+```bash
+git tag -f -a extension -m "Extension 1.3"
+git push -f origin extension
+```
+
+GitHub replaces the previous extension release with the new one. Each
+extension version also gets a fixed tag, `extension-v<version>`, on the
+commit it was first released from; the build creates it and never moves it.
+Others who already fetched the old `extension` tag need
+`git fetch --tags --force` to see where it moved.
 
 For the extension, also upload the release's `.zip` to
 [addons.mozilla.org](https://addons.mozilla.org/developers/) as a new

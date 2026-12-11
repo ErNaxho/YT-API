@@ -1,17 +1,14 @@
-# Builds and releases the two parts of the project separately. Each part has
-# one tag that moves to the commit being released, and one release whose name
-# carries the version:
+# Builds and releases the two parts of the project separately:
 #
-#   tag "relay"      ->  release "Relay <APP_VERSION from relay/relay.py>":
-#                        ytdc.exe (Windows), .deb and .AppImage (Linux)
-#   tag "extension"  ->  release "Extension <version from ext/manifest.json>":
-#                        the extension as a .zip, ready to upload to
-#                        addons.mozilla.org or load in Chrome
-#
-# Releasing replaces that part's previous release (only the current version
-# of each is kept). The notes list the commits since the previous one.
-# Each version also gets a fixed tag (relay-v1.0.1, extension-v1.2) on the
-# commit it was first released from; it is made once and never moved.
+#   tag "relay-v1.0.2"  ->  release "Relay 1.0.2": ytdc.exe (Windows), .deb and
+#                           .AppImage (Linux). One tag and release per version;
+#                           the tag must match APP_VERSION in relay/relay.py.
+#   tag "extension"     ->  release "Extension <version from ext/manifest.json>":
+#                           the extension as a .zip, ready to upload to
+#                           addons.mozilla.org or load in Chrome. This tag moves
+#                           to the commit being released and the release is
+#                           replaced; the version also gets a fixed tag
+#                           (extension-v1.2) on the commit it first shipped from.
 #
 # "Run workflow" in the Actions tab builds the relay without releasing it;
 # the files are then under that run's Artifacts.
@@ -20,7 +17,7 @@ name: Build
 on:
   workflow_dispatch:
   push:
-    tags: ["relay", "extension"]
+    tags: ["relay-v*", "extension"]
 
 permissions:
   contents: write
@@ -35,11 +32,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: v
-        name: Read the version
+        name: Read and check the version
         run: |
           version=$(python3 -c 'import re; print(re.search(r"^APP_VERSION = \"([^\"]+)\"", open("relay/relay.py").read(), re.M).group(1))')
           echo "Relay $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/relay-v* && "${GITHUB_REF_NAME#relay-v}" != "$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match APP_VERSION $version in relay/relay.py"
+            exit 1
+          fi
 
   windows:
     needs: relay-version
@@ -94,24 +95,23 @@ jobs:
             dist/*.AppImage
 
   relay-release:
-    if: github.ref == 'refs/tags/relay'
+    if: startsWith(github.ref, 'refs/tags/relay-v')
     needs: [relay-version, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # history, to list the changes since the last release
+          fetch-depth: 0  # all tags, to find the previous relay release
       - uses: actions/download-artifact@v8
         with:
           pattern: relay-*
           path: out
           merge-multiple: true
-      - name: Replace the release
+      - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.relay-version.outputs.version }}
         run: |
-          changes=$(packaging/release_changes.sh relay relay packaging .github)
           cat > notes.md <<EOF
           ## Downloads
 
@@ -119,15 +119,11 @@ jobs:
           - **Debian / Ubuntu 24.04+:** \`ytdc_${VERSION}_amd64.deb\` (\`sudo apt install ./ytdc_${VERSION}_amd64.deb\`)
           - **Other Linux:** \`ytdc-${VERSION}-x86_64.AppImage\`
 
-          ## Changes
-
-          ${changes}
-
-          Built from commit ${GITHUB_SHA}
           EOF
-          gh release delete relay --yes 2>/dev/null || true  # the previous version; keeps the tag
-          gh release create relay out/* --title "Relay $VERSION" --notes-file notes.md --latest
-          packaging/tag_version.sh "relay-v$VERSION"
+          # The changes since the previous version are appended to these notes.
+          prev=$(git tag --list 'relay-v*' --sort=-v:refname | grep -vx "$GITHUB_REF_NAME" | head -1)
+          gh release create "$GITHUB_REF_NAME" out/* --title "Relay $VERSION" --notes-file notes.md \
+            --generate-notes ${prev:+--notes-start-tag "$prev"} --latest
 
   # ------------------------------------------------------------ extension
   extension-release:
