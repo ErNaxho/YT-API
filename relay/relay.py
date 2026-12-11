@@ -31,6 +31,9 @@ YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
 APP_NAME = "ytdc"
+# The relay's own version, separate from the extension's. Releasing: bump
+# it, commit, and push a matching tag (relay-v1.0.0); see README "Releases".
+APP_VERSION = "1.0.0"
 FIREFOX_ADDON_URL = "https://addons.mozilla.org/firefox/addon/ytdc-presence/"
 
 _frozen = getattr(sys, "frozen", False)  # running as a PyInstaller build
@@ -522,7 +525,7 @@ async def main():
         log(f"[relay] Port {PORT} is already in use ({e}). "
             f"The relay is probably running already; exiting.")
         os._exit(1)
-    log(f"[relay] Listening on ws://{HOST}:{PORT}")
+    log(f"[relay] ytdc relay {APP_VERSION} listening on ws://{HOST}:{PORT}")
     await asyncio.to_thread(ensure_rpc)
     await server.serve_forever()
 
@@ -735,7 +738,7 @@ def run_tray() -> bool:
         return False
 
     menu = pystray.Menu(
-        pystray.MenuItem(f"YT Discord Relay · port {PORT}", None, enabled=False),
+        pystray.MenuItem(f"YT Discord Relay {APP_VERSION} · port {PORT}", None, enabled=False),
         # default=True: backends without a menu (plain X11) open the log on click
         pystray.MenuItem("Open log", _open_log, default=True),
         pystray.MenuItem("Change API Keys", _change_keys),

@@ -170,9 +170,10 @@ PyInstaller can't cross-compile, so each system builds its own.
 **On GitHub (Windows and Linux):** the workflow in
 `.github/workflows/build.yml` builds `ytdc.exe`, the `.deb` and the
 AppImage. Run it from the repository's Actions tab ("Build" -> "Run
-workflow") and download the files from the run's Artifacts, or push a tag
-like `v1.2.0` to also publish them as a release. The Linux packages are
-built on Ubuntu 24.04, so they run on it and anything newer.
+workflow") and download the files from the run's Artifacts, or push a
+`relay-v*` tag to publish them as a release (see [Releases](#releases)). The
+Linux packages are built on Ubuntu 24.04, so they run on it and anything
+newer.
 
 **Locally on Linux:** with the venv set up as in [From source](#from-source)
 plus PyGObject (see [Linux extras](#linux-extras)):
@@ -184,8 +185,8 @@ packaging/build_linux.sh
 
 It writes `dist/ytdc_<version>_amd64.deb` and
 `dist/ytdc-<version>-x86_64.AppImage` (downloading `appimagetool` into
-`.build-tools/` the first time). The version comes from
-`ext/manifest.json`. Packages built locally only run on your distro version
+`.build-tools/` the first time). The version is `APP_VERSION` in
+`relay/relay.py`. Packages built locally only run on your distro version
 and newer.
 
 **Locally on Windows:**
@@ -194,6 +195,32 @@ and newer.
 pip install -r relay/requirements.txt pyinstaller
 python -m PyInstaller --onefile --windowed --name ytdc --icon relay/icon.ico --add-data "relay/icon.png;." --add-data "ext;extension" relay/relay.py
 ```
+
+## Releases
+
+The relay and the extension have their own version numbers and are
+released separately, each with its own tag:
+
+| Part      | Version lives in                    | Tag            | Release contains                 |
+|-----------|-------------------------------------|----------------|----------------------------------|
+| Relay     | `APP_VERSION` in `relay/relay.py`   | `relay-v1.0.0` | `ytdc.exe`, `.deb`, `.AppImage`  |
+| Extension | `"version"` in `ext/manifest.json`  | `ext-v1.2`     | `ytdc-extension-<version>.zip`   |
+
+To release:
+
+1. Bump the version in the file above and commit
+2. Tag that commit and push it, e.g. for the relay:
+   ```bash
+   git tag -a relay-v1.0.1 -m "Relay 1.0.1"
+   git push origin main relay-v1.0.1
+   ```
+3. GitHub builds everything and creates the release (Actions tab shows
+   progress). If the tag doesn't match the version in the file, the build
+   stops with an error instead of releasing.
+
+For the extension, also upload the release's `.zip` to
+[addons.mozilla.org](https://addons.mozilla.org/developers/) as a new
+version. Mozilla won't accept a version number it has seen before.
 
 ## Troubleshooting
 

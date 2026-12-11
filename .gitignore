@@ -1,9 +1,16 @@
 .env
+__pycache__
+
+# venv 
 venv/include
 venv/bin
 venv/lib
 venv/lib64
-relay/__pycache__
+
+# Log of watched videos and PyInstaller spec files from local builds
+relay/relay.log
+*.spec
+
 # PyInstaller output on any OS (Windows .exe or Linux binary)
 relay/build/
 relay/dist/

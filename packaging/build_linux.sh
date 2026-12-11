@@ -8,7 +8,7 @@
 #
 # Needs: the venv with relay/requirements.txt, PyGObject and pyinstaller
 # installed (see README), plus dpkg-deb. Downloads appimagetool on first use.
-# The version comes from ext/manifest.json.
+# The version is APP_VERSION in relay/relay.py.
 #
 # The packages run on the distro they were built on and newer ones (glibc).
 # Build on the oldest distro you want to support.
@@ -20,7 +20,7 @@ BUILD="$ROOT/build"
 DIST="$ROOT/dist"
 TOOLS="$ROOT/.build-tools"
 
-VERSION="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/ext/manifest.json")"
+VERSION="$("$PY" -c 'import re, sys; print(re.search(r"^APP_VERSION = \"([^\"]+)\"", open(sys.argv[1]).read(), re.M).group(1))' "$ROOT/relay/relay.py")"
 DEB_ARCH="$(dpkg --print-architecture)"   # amd64
 APPIMAGE_ARCH="$(uname -m)"               # x86_64
 
