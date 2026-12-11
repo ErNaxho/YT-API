@@ -176,8 +176,8 @@ PyInstaller can't cross-compile, so each system builds its own.
 **On GitHub (Windows and Linux):** the workflow in
 `.github/workflows/build.yml` builds `ytdc.exe`, the `.deb` and the
 AppImage. Run it from the repository's Actions tab ("Build" -> "Run
-workflow") and download the files from the run's Artifacts, or push a
-`relay-v*` tag to publish them as a release (see [Releases](#releases)). The
+workflow") and download the files from the run's Artifacts, or move the
+`relay` tag to publish them as a release (see [Releases](#releases)). The
 Linux packages are built on Ubuntu 24.04, so they run on it and anything
 newer.
 
@@ -204,25 +204,30 @@ python -m PyInstaller --onefile --windowed --name ytdc --icon relay/icon.ico --a
 
 ## Releases
 
-The relay and the extension have their own version numbers and are
-released separately, each with its own tag:
+The relay and the extension are released separately. Each has one tag that
+points at the commit of its current release, and one release on GitHub
+whose name carries the version:
 
-| Part      | Version lives in                    | Tag            | Release contains                 |
-|-----------|-------------------------------------|----------------|----------------------------------|
-| Relay     | `APP_VERSION` in `relay/relay.py`   | `relay-v1.0.0` | `ytdc.exe`, `.deb`, `.AppImage`  |
-| Extension | `"version"` in `ext/manifest.json`  | `ext-v1.2`     | `ytdc-extension-<version>.zip`   |
+| Part      | Tag         | Release name                  | Version comes from                  | Release contains                |
+|-----------|-------------|-------------------------------|-------------------------------------|---------------------------------|
+| Relay     | `relay`     | Relay `<version>`             | `APP_VERSION` in `relay/relay.py`   | `ytdc.exe`, `.deb`, `.AppImage` |
+| Extension | `extension` | Extension `<version>`         | `"version"` in `ext/manifest.json`  | `ytdc-extension-<version>.zip`  |
 
 To release:
 
-1. Bump the version in the file above and commit
-2. Tag that commit and push it, e.g. for the relay:
+1. Bump the version in the file above, commit and push `main`
+2. Move the tag to that commit and push it, e.g. for the relay:
    ```bash
-   git tag -a relay-v1.0.1 -m "Relay 1.0.1"
-   git push origin main relay-v1.0.1
+   git tag -f -a relay -m "Relay 1.0.2"
+   git push -f origin relay
    ```
-3. GitHub builds everything and creates the release (Actions tab shows
-   progress). If the tag doesn't match the version in the file, the build
-   stops with an error instead of releasing.
+3. GitHub builds everything and replaces the previous release with the new
+   one (the Actions tab shows progress). Only the current version of each
+   part stays on the Releases page; its notes list the commits since the
+   previous release.
+
+Others who already fetched the old tag need `git fetch --tags --force` to
+see where it moved.
 
 For the extension, also upload the release's `.zip` to
 [addons.mozilla.org](https://addons.mozilla.org/developers/) as a new

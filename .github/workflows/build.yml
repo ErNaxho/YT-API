@@ -1,11 +1,15 @@
-# Builds and releases the two parts of the project separately.
+# Builds and releases the two parts of the project separately. Each part has
+# one tag that moves to the commit being released, and one release whose name
+# carries the version:
 #
-#   relay-v1.0.0  ->  "Relay 1.0.0" release: ytdc.exe (Windows), .deb and
-#                     .AppImage (Linux). The tag must match APP_VERSION in
-#                     relay/relay.py.
-#   ext-v1.2      ->  "Extension 1.2" release: the extension as a .zip, ready
-#                     to upload to addons.mozilla.org or load in Chrome. The
-#                     tag must match "version" in ext/manifest.json.
+#   tag "relay"      ->  release "Relay <APP_VERSION from relay/relay.py>":
+#                        ytdc.exe (Windows), .deb and .AppImage (Linux)
+#   tag "extension"  ->  release "Extension <version from ext/manifest.json>":
+#                        the extension as a .zip, ready to upload to
+#                        addons.mozilla.org or load in Chrome
+#
+# Releasing replaces that part's previous release (only the current version
+# of each is kept). The notes list the commits since the previous one.
 #
 # "Run workflow" in the Actions tab builds the relay without releasing it;
 # the files are then under that run's Artifacts.
@@ -14,7 +18,7 @@ name: Build
 on:
   workflow_dispatch:
   push:
-    tags: ["relay-v*", "ext-v*"]
+    tags: ["relay", "extension"]
 
 permissions:
   contents: write
@@ -22,21 +26,18 @@ permissions:
 jobs:
   # ---------------------------------------------------------------- relay
   relay-version:
-    if: ${{ !startsWith(github.ref, 'refs/tags/ext-v') }}
+    if: github.ref != 'refs/tags/extension'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - id: v
-        name: Read and check the version
+        name: Read the version
         run: |
           version=$(python3 -c 'import re; print(re.search(r"^APP_VERSION = \"([^\"]+)\"", open("relay/relay.py").read(), re.M).group(1))')
+          echo "Relay $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_REF" == refs/tags/relay-v* && "${GITHUB_REF_NAME#relay-v}" != "$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match APP_VERSION $version in relay/relay.py"
-            exit 1
-          fi
 
   windows:
     needs: relay-version
@@ -91,53 +92,72 @@ jobs:
             dist/*.AppImage
 
   relay-release:
-    if: startsWith(github.ref, 'refs/tags/relay-v')
+    if: github.ref == 'refs/tags/relay'
     needs: [relay-version, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # all tags, to find the previous relay release
+          fetch-depth: 0  # history, to list the changes since the last release
       - uses: actions/download-artifact@v8
         with:
           pattern: relay-*
           path: out
           merge-multiple: true
-      - name: Create release
+      - name: Replace the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.relay-version.outputs.version }}
         run: |
-          prev=$(git tag --list 'relay-v*' --sort=-v:refname | grep -vx "$GITHUB_REF_NAME" | head -1)
-          gh release create "$GITHUB_REF_NAME" out/* \
-            --title "Relay $VERSION" --generate-notes ${prev:+--notes-start-tag "$prev"}
+          changes=$(packaging/release_changes.sh relay relay packaging .github)
+          cat > notes.md <<EOF
+          ## Downloads
+
+          - **Windows:** \`ytdc.exe\`
+          - **Debian / Ubuntu 24.04+:** \`ytdc_${VERSION}_amd64.deb\` (\`sudo apt install ./ytdc_${VERSION}_amd64.deb\`)
+          - **Other Linux:** \`ytdc-${VERSION}-x86_64.AppImage\`
+
+          ## Changes
+
+          ${changes}
+
+          Built from commit ${GITHUB_SHA}
+          EOF
+          gh release delete relay --yes 2>/dev/null || true  # the previous version; keeps the tag
+          gh release create relay out/* --title "Relay $VERSION" --notes-file notes.md --latest
 
   # ------------------------------------------------------------ extension
   extension-release:
-    if: startsWith(github.ref, 'refs/tags/ext-v')
+    if: github.ref == 'refs/tags/extension'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Check the version and zip the extension
+      - name: Zip the extension
         id: zip
         run: |
           version=$(python3 -c 'import json; print(json.load(open("ext/manifest.json"))["version"])')
-          if [[ "${GITHUB_REF_NAME#ext-v}" != "$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in ext/manifest.json"
-            exit 1
-          fi
           mkdir -p out
           # manifest.json at the top of the zip, as Mozilla and Chrome expect
           (cd ext && zip -r -X "../out/ytdc-extension-$version.zip" . -x '.*')
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Create release
+      - name: Replace the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.zip.outputs.version }}
         run: |
-          prev=$(git tag --list 'ext-v*' --sort=-v:refname | grep -vx "$GITHUB_REF_NAME" | head -1)
-          gh release create "$GITHUB_REF_NAME" out/* \
-            --title "Extension $VERSION" --generate-notes ${prev:+--notes-start-tag "$prev"} \
-            --latest=false  # keep "Latest" on the relay release, which is what users download
+          changes=$(packaging/release_changes.sh extension ext)
+          cat > notes.md <<EOF
+          \`ytdc-extension-${VERSION}.zip\`: upload it to addons.mozilla.org as a new
+          version, or unzip it and pick the folder in Chrome's "Load unpacked".
+
+          ## Changes
+
+          ${changes}
+
+          Built from commit ${GITHUB_SHA}
+          EOF
+          gh release delete extension --yes 2>/dev/null || true
+          # --latest=false: keep "Latest" on the relay, which is what users download
+          gh release create extension out/* --title "Extension $VERSION" --notes-file notes.md --latest=false
