@@ -16,7 +16,12 @@
 #
 # The packages run on the distro they were built on and newer ones (glibc).
 # Build on the oldest distro you want to support.
-set -euo pipefail
+set -Eeuo pipefail
+
+# On failure, name the command and line. On GitHub this becomes an
+# annotation, which (unlike the full log) is visible without logging in.
+trap 'rc=$?; msg="build_linux.sh line $LINENO: \"$BASH_COMMAND\" failed (exit $rc)"
+      if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error title=Linux build failed::$msg"; else echo "ERROR: $msg" >&2; fi' ERR
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PY="${PYTHON:-$ROOT/venv/bin/python}"
@@ -71,8 +76,14 @@ APP="$BUILD/pyinstaller/ytdc"
 
 # PyGObject loads its per-library fixes (gi.overrides.GObject, ...Gtk) by
 # name at runtime; without them pystray fails on GObject.idle_add.
-"$PY" -m PyInstaller.utils.cliutils.archive_viewer -l -r "$APP/ytdc" 2>/dev/null | grep -q "'gi.overrides.GObject'" \
-    || { echo "PyGObject overrides missing from the build" >&2; exit 1; }
+# (Listing to a file first: "| grep -q" can cut the listing off mid-write,
+# which pipefail counts as a failure.)
+"$PY" -m PyInstaller.utils.cliutils.archive_viewer -l -r "$APP/ytdc" > "$BUILD/archive.txt"
+if ! grep -q "'gi.overrides.GObject'" "$BUILD/archive.txt"; then
+    echo "PyGObject overrides missing from the build. gi modules found:" >&2
+    grep -o "'gi[.a-zA-Z_]*'" "$BUILD/archive.txt" | tr '\n' ' ' >&2
+    false
+fi
 
 # Drop bundled copies of libraries the desktop provides (see top of file).
 # Names with a hash (libfreetype-57f805ba.so) are Pillow's private copies and
@@ -97,7 +108,7 @@ cp "$ROOT/packaging/ytdc.desktop" "$PKG/usr/share/applications/ytdc.desktop"
 cp "$BUILD/ytdc.png" "$PKG/usr/share/icons/hicolor/256x256/apps/ytdc.png"
 chmod -R u=rwX,go=rX "$PKG"
 
-GLIBC="$(ldd --version | head -1 | grep -oE '[0-9]+\.[0-9]+$')"
+GLIBC="$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
 SIZE="$(du -sk --exclude=DEBIAN "$PKG" | cut -f1)"
 cat > "$PKG/DEBIAN/control" <<EOF
 Package: ytdc
