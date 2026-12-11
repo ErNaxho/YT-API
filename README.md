@@ -47,7 +47,7 @@ No Python needed; you only need the Discord desktop app. Download from the
 - **Any other Linux:** `ytdc-<version>-x86_64.AppImage`. Make it executable
   (`chmod +x ytdc-*.AppImage`) and run it.
 
-The Linux packages bundle Python and the browser extension, but use the
+The Linux packages bundle Python, but use the
 desktop's own GTK and AppIndicator libraries for the tray, as bundled copies
 clash with newer systems. Desktop installs normally have them; if the tray
 icon has no menu with the AppImage, install GTK 3 and AyatanaAppIndicator
@@ -202,7 +202,7 @@ and newer.
 
 ```bash
 pip install -r relay/requirements.txt pyinstaller
-python -m PyInstaller --onefile --windowed --name ytdc --icon relay/icon.ico --add-data "relay/icon.png;." --add-data "ext;extension" relay/relay.py
+python -m PyInstaller --onefile --windowed --name ytdc --icon relay/icon.ico --add-data "relay/icon.png;." relay/relay.py
 ```
 
 ## Releases

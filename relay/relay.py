@@ -31,14 +31,14 @@ YOUTUBE_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 APP_NAME = "ytdc"
 # The relay's own version, separate from the extension's. Releasing: bump
 # it, commit, and push a matching tag (relay-v1.0.2); see README "Releases".
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 # Where both tray "extension" items send you: the extension for every browser.
 DOWNLOAD_URL = "https://naxho.xyz/ytdc/download"
 
 _frozen = getattr(sys, "frozen", False)  # running as a PyInstaller build
 _program_dir = os.path.dirname(sys.executable if _frozen else os.path.abspath(__file__))
 
-# Files shipped with the app (icon, browser extension). In a build they're
+# Files shipped with the app (the icon). In a build they're
 # unpacked to PyInstaller's folder; from source they sit next to relay.py.
 RESOURCE_DIR = getattr(sys, "_MEIPASS", _program_dir)
 

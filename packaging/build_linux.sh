@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Linux packages of the relay. Bundled: Python, Tk for the keys
-# window, PyGObject, the icon and the browser extension. NOT bundled: the
+# window, PyGObject and the icon. NOT bundled: the
 # desktop's own libraries (GTK, AppIndicator, GLib, fontconfig, X11...).
 # Every desktop has them, and mixing bundled copies with the system's newer
 # ones breaks the tray (the GTK of the system ends up loaded on top of old
@@ -64,7 +64,6 @@ echo "==> PyInstaller"
 "$PY" -m PyInstaller --noconfirm --clean --onedir --windowed --name ytdc \
     --distpath "$BUILD/pyinstaller" --workpath "$BUILD/work" --specpath "$BUILD" \
     --add-data "$ROOT/relay/icon.png:." \
-    --add-data "$ROOT/ext:extension" \
     --hidden-import pystray._appindicator \
     --hidden-import pystray._gtk \
     --hidden-import pystray._xorg \
@@ -125,8 +124,8 @@ Priority: optional
 Homepage: https://github.com/ErNaxho/YT-API
 Description: Show the YouTube video you're watching in your Discord status
  Tray app that receives the current video from the ytdc browser extension
- and shows it as Discord Rich Presence. Python and the browser extension
- are bundled; the desktop libraries come from the system.
+ and shows it as Discord Rich Presence. Python is bundled; the desktop
+ libraries come from the system.
 EOF
 DEB="$DIST/ytdc_${VERSION}_${DEB_ARCH}.deb"
 dpkg-deb --root-owner-group --build "$PKG" "$DEB" >/dev/null
