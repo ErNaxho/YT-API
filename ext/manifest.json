@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ytdc",
-  "version": "1.1",
+  "version": "1.2",
   "description": "Sends the YouTube video you're watching to a local Discord Rich Presence relay.",
   "icons": {
     "16": "icons/icon16.png",
@@ -31,8 +31,8 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "ytdc@localhost",
-      "strict_min_version": "121.0",
+      "id": "ytdc@ernaxho",
+      "strict_min_version": "142.0",
       "data_collection_permissions": {
         "required": ["none"]
       }
