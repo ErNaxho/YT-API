@@ -1,3 +1,4 @@
+#envs and cache
 .env
 __pycache__
 
