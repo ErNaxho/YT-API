@@ -1,24 +1,27 @@
 # YouTube -> Discord Rich Presence
 
-Shows the YouTube video you're watching as your Discord status: title, thumbnail,
-a "Watching / Paused" state, elapsed time, and a "Watch on YouTube" button.
+Shows the YouTube video you're watching as your Discord status: title,
+thumbnail, a playing/paused icon, elapsed time, the channel's name and
+avatar, and a "Watch on YouTube" button.
 
 Two pieces:
-- `ext/` — browser extension (Chrome, Edge, Opera GX, Firefox 121+).
-  `content.js` reads the YouTube tab; `background.js` forwards it to the relay
-- `relay.py` — local script that receives that and pushes it to Discord via IPC
+- `ext/`: browser extension for Chrome, Edge, Opera GX and Firefox 142+.
+  `content.js` reads the YouTube tab, `background.js` forwards it to the relay.
+- `relay/`: a small local app (`relay.py`) that runs in the system tray on
+  Windows and Linux. It receives the video from the extension and pushes it
+  to Discord.
 
-Rich Presence only works through the **Discord desktop app** (not the browser
-or the web version of Discord) — it connects over a local IPC pipe, so the
-desktop client needs to be running.
+Rich Presence only works through the **Discord desktop app**, not Discord
+in the browser. The relay talks to it over a local pipe, so the desktop app
+has to be running.
 
 ## 1. Create a Discord Application
 
 1. Go to https://discord.com/developers/applications
-2. "New Application" -> name it anything (e.g. "YouTube")
+2. "New Application" -> name it anything (e.g. "YouTube"). The name is what
+   shows after "Watching" in your status.
 3. Copy the **Application ID** from the General Information page
-4. Optionally upload an app icon/cover there — some clients show it as a
-   small badge
+4. Optionally upload an app icon there. Some clients show it as a small badge.
 
 ## 2. Get a YouTube API key
 
@@ -31,164 +34,186 @@ Used for the channel name, avatar, subscriber and like counts:
 
 ## 3. Set up the relay
 
-The relay runs on Windows and Linux (macOS should work too, but it's untested).
+Requires Python 3. Tested on Windows and Linux; macOS should work but is
+untested.
 
 ```bash
 pip install -r relay/requirements.txt
+python relay/relay.py
 ```
 
-**Linux extras:**
-- The setup window needs Tk: `sudo apt install python3-tk` (Debian/Ubuntu),
-  `sudo dnf install python3-tkinter` (Fedora). Without it, the relay asks
-  for the keys in the terminal instead.
-- For the tray icon's right-click menu (Open log / Quit), install PyGObject
-  and AppIndicator. Without them the tray icon still shows, but clicking it
-  only opens the log; quit with Ctrl+C.
-  ```bash
-  sudo apt install libgirepository-2.0-dev libcairo2-dev gir1.2-ayatanaappindicator3-0.1
-  pip install PyGObject
-  ```
-  On GNOME you also need the AppIndicator extension (Ubuntu ships it
-  enabled; on other distros install "AppIndicator and KStatusNotifierItem
-  Support").
-- Discord installed as a Flatpak or Snap works too. The relay finds its
-  socket automatically.
+The first time it runs, a setup window asks for your Discord Application ID
+and YouTube API key, and saves them to `relay/.env`. After that it starts
+straight away. If a key is ever missing or blank, it asks again for just
+that one.
 
-The first time you run the relay, a setup window asks for your Discord
-Application ID and YouTube API key, then saves them to a `.env` file next to
-`relay.py` (or next to the built executable). After that it starts straight away. If a
-key is ever missing or blank, it asks again for just that one.
+The relay then sits in the system tray. Its menu has:
+- **Open log**: opens `relay.log`, which records connections and every update
+- **Change API Keys**: edit your keys. They apply right away, no restart.
+- **Quit**: clears your Discord status and exits
 
-To change a key later, use **Change API Keys** in the tray icon's menu. The
-relay applies the new keys right away, no restart needed.
+With no tray available (e.g. over SSH) it runs in the terminal instead;
+Ctrl+C clears your status and stops it.
 
-You can also create or edit `.env` by hand:
+You can also edit `.env` by hand (restart the relay afterwards):
 
 ```env
 CLIENT_ID=YOUR_DISCORD_APPLICATION_ID_HERE
 YT_API_KEY=YOUR_YOUTUBE_API_KEY_HERE
 ```
 
-Your folder should look something like:
+### Linux extras
 
-```
-YT-API/
-├── ext/
-│   ├── manifest.json
-│   ├── background.js
-│   ├── content.js
-│   └── icons/
-├── relay/
-│   ├── relay.py
-│   └── .env
-└── README.md
-```
-
-Run it:
-
-```bash
-python relay/relay.py
-```
-
-Leave this running in the background while you use Discord. It sits in the
-system tray (Quit is in its menu); with no tray available it runs in the
-terminal, and Ctrl+C stops it. Either way it clears your Discord status on
-the way out.
+- The setup window needs Tk: `sudo apt install python3-tk` (Debian/Ubuntu)
+  or `sudo dnf install python3-tkinter` (Fedora). Without it, the relay asks
+  for the keys in the terminal instead.
+- The tray menu needs PyGObject and AppIndicator. Without them the tray icon
+  still shows, but clicking it only opens the log, and you quit with Ctrl+C.
+  ```bash
+  sudo apt install libgirepository-2.0-dev libcairo2-dev gir1.2-ayatanaappindicator3-0.1
+  pip install PyGObject
+  ```
+  On GNOME you also need the AppIndicator extension. Ubuntu ships it
+  enabled; on other distros install "AppIndicator and KStatusNotifierItem
+  Support".
+- Discord installed as a Flatpak or Snap works too. The relay finds it
+  automatically.
 
 ## 4. Load the browser extension
 
-Works the same way (unpacked/temporary load) in Chrome, Edge, Opera GX, and Firefox.
-
 **Chrome / Edge / Opera GX:**
-1. Go to `chrome://extensions` (or `opera://extensions` in Opera GX,
-   `edge://extensions` in Edge)
+1. Go to `chrome://extensions` (`edge://extensions` in Edge,
+   `opera://extensions` in Opera GX)
 2. Enable "Developer mode" (top right)
 3. Click "Load unpacked" and select the `ext` folder
 
-**Firefox:**
+Chromium browsers keep it loaded until you remove it.
+
+### Firefox
+
+Install ytdc from addons.mozilla.org:
+https://addons.mozilla.org/firefox/addon/ytdc-presence/
+
+Click **Add to Firefox**. It stays installed and updates by itself.
+Requires Firefox 142 or newer.
+
+If you loaded the extension temporarily before, remove that copy in
+`about:debugging` first.
+
+The extension needs access to youtube.com. If Firefox doesn't grant that
+automatically, open `about:addons`, click ytdc -> Permissions, and allow it.
+
+### Firefox (temporary, for development)
+
 1. Go to `about:debugging#/runtime/this-firefox`
 2. Click "Load Temporary Add-on"
 3. Select `ext/manifest.json`
 
-Firefox 121 or newer is required. The extension needs access to youtube.com.
-If Firefox doesn't grant that automatically, open `about:addons`, click ytdc
--> Permissions, and allow it.
-
-> Firefox's "Load Temporary Add-on" unloads the extension when you close
-> Firefox — you'll need to reload it next time. Chromium browsers keep it
-> loaded until you remove it.
+Firefox unloads it when it closes, so you'll need to load it again next time.
 
 ## 5. Use it
 
-1. Make sure `relay.py` is running and Discord desktop is open
+1. Make sure the relay is running and Discord desktop is open
 2. Open any YouTube video in a browser with the extension loaded
-3. Your Discord status should switch to **Watching** with the video's title
-   and thumbnail within a couple seconds
+3. Within a few seconds your Discord status shows the video
 
-The presence updates automatically when you:
+The status updates by itself when you:
 
-- ▶️ Play the video
-- ⏸️ Pause the video
-- 🔄 Navigate to another video
-- ❌ Close the YouTube tab
+- ▶️ Play or ⏸️ pause the video
+- ⏩ Skip around in it
+- 🔄 Go to another video
+- ❌ Close the tab or leave YouTube (the status clears)
+
+With several YouTube tabs open, the tab that most recently started playing
+controls your status. Other tabs (paused videos, the homepage) can't
+override it until that tab stops or closes.
+
+## Build a standalone executable (optional)
+
+To run the relay without Python installed, build it with PyInstaller. It
+can't cross-compile, so build on the system you want the executable for.
+
+**Windows** (makes `relay\dist\ytdc.exe`):
+```bash
+pip install pyinstaller
+cd relay
+pyinstaller --onefile --windowed --icon icon.ico --name ytdc relay.py
+copy icon.png dist\
+```
+
+**Linux** (makes `relay/dist/ytdc`):
+```bash
+pip install pyinstaller
+cd relay
+pyinstaller --onefile --windowed --name ytdc relay.py
+cp icon.png dist/
+```
+
+Keep `icon.png` next to the executable. The executable also keeps its `.env`
+and `relay.log` next to itself, so on first run from a new folder it shows
+the setup window again.
+
+On Linux, install PyGObject (see [Linux extras](#linux-extras)) *before*
+building to get the tray menu. A Linux build runs on the distro it was built
+on and newer ones, not older.
 
 ## Troubleshooting
 
 **Rich Presence isn't showing**
-- `relay.py` is running
-- Discord desktop (not browser Discord) is running
-- `CLIENT_ID` in `.env` is correct
-- The browser extension is loaded
-- `.env` is in the project root
-- The extension can actually connect to `relay.py`
 
-Check the `relay.py` terminal — it prints when the extension connects and
-when Discord connects, which is the fastest way to narrow down where it's
-breaking.
+Open the log (tray -> **Open log**, or `relay/relay.log`). It says when the
+extension connects and when Discord connects, which tells you which side is
+broken.
+- The relay is running
+- Discord desktop (not browser Discord) is running
+- The Application ID is correct (`Could not connect to Discord ... Client ID
+  is Invalid` in the log means it isn't; fix it with **Change API Keys**)
+- The browser extension is loaded and enabled
+- In Firefox, the extension has permission for youtube.com
+- The log says `rejected WebSocket connection` / HTTP 403: something other
+  than the extension tried to connect. The relay only accepts connections
+  from browser extensions, so websites can't change your status.
+
+**Channel name, avatar or counts are missing**
+
+The YouTube API key is wrong, or the API isn't enabled for its project. The
+log shows `Video metadata fetch failed` with the reason.
 
 **Thumbnail isn't showing**
-Discord fetches/caches external image URLs for Rich Presence, so the first
-load can take a few seconds. Give it a moment before assuming it's broken.
 
-**Presence doesn't clear**
-Closing the tab or leaving YouTube clears it automatically. If it ever gets
-stuck, reloading the YouTube tab or restarting `relay.py` clears it.
+Discord downloads and caches the thumbnail, so the first one can take a few
+seconds.
 
-**Several YouTube tabs open**
-The tab that most recently started playing owns the presence. Other tabs
-(paused videos, the homepage) don't override it until that tab stops or
-closes.
+**Status doesn't clear**
+
+It normally clears when you close the tab or leave YouTube. If it ever gets
+stuck, reload the YouTube tab or restart the relay.
 
 ## Notes
 
-- Nothing here uses your Discord account token or a self-bot — this is the
-  standard, ToS-compliant Rich Presence mechanism apps and games use (local
-  IPC + your own Application ID), not account automation.
-- Everything runs locally; the only network calls are `relay.py` -> local
-  Discord IPC pipe, and Discord's own client fetching the thumbnail URL.
+- Nothing here uses your Discord account token or a self-bot. This is the
+  standard Rich Presence mechanism apps and games use (a local pipe plus
+  your own Application ID), not account automation.
+- Everything runs on your computer. The only network calls are the relay
+  asking the YouTube Data API for channel and video stats, and Discord
+  downloading the thumbnail and avatar.
+- Your keys live in `relay/.env`, which is git-ignored. Don't commit them.
 
-## Project Structure
+## Project structure
 
 ```
 YT-API/
-├── ext/
+├── ext/                    browser extension
 │   ├── manifest.json
-│   ├── background.js
-│   ├── content.js
+│   ├── background.js       connection to the relay
+│   ├── content.js          reads the YouTube tab
 │   └── icons/
 ├── relay/
-│   ├── relay.py
-│   └── .env
+│   ├── relay.py            tray app that updates Discord
+│   ├── requirements.txt
+│   ├── icon.png            tray icon
+│   ├── icon.ico            Windows executable icon
+│   ├── .env                your keys (created on first run)
+│   └── relay.log
 └── README.md
 ```
-
-## Requirements
-
-- Python 3.x
-- Discord Desktop app
-- Chrome, Edge, Opera GX, or Firefox
-- A Discord Application (Application ID)
-- A YouTube API key (if using the YouTube Data API)
-- `pypresence`
-- `websockets`
-- `python-dotenv`
