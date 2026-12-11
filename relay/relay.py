@@ -1,9 +1,7 @@
 import asyncio
 import json
 import os
-import hashlib
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -34,7 +32,8 @@ APP_NAME = "ytdc"
 # The relay's own version, separate from the extension's. Releasing: bump
 # it, commit, and push a matching tag (relay-v1.0.2); see README "Releases".
 APP_VERSION = "1.0.1"
-FIREFOX_ADDON_URL = "https://addons.mozilla.org/firefox/addon/ytdc-presence/"
+# Where both tray "extension" items send you: the extension for every browser.
+DOWNLOAD_URL = "https://naxho.xyz/ytdc/download"
 
 _frozen = getattr(sys, "frozen", False)  # running as a PyInstaller build
 _program_dir = os.path.dirname(sys.executable if _frozen else os.path.abspath(__file__))
@@ -602,46 +601,11 @@ def _change_keys(icon=None, item=None):
 # Browser extension
 # ---------------------------------------------------------------------
 
-def _folder_digest(folder: str) -> str:
-    h = hashlib.sha256()
-    for root, dirs, names in os.walk(folder):
-        dirs.sort()
-        for name in sorted(names):
-            full = os.path.join(root, name)
-            h.update(os.path.relpath(full, folder).encode() + b"\0")
-            with open(full, "rb") as f:
-                h.update(f.read())
-    return h.hexdigest()
-
-
-def extension_dir() -> str:
-    """Folder to pick in Chrome/Edge/Opera's "Load unpacked". A build keeps a
-    copy in the data folder, because its own folder can vanish (the AppImage
-    mount changes every run) or be replaced by an update; the copy is
-    refreshed whenever the bundled extension changes."""
-    if not _frozen:
-        return os.path.abspath(os.path.join(_program_dir, os.pardir, "ext"))
-    bundled = os.path.join(RESOURCE_DIR, "extension")
-    copy = os.path.join(DATA_DIR, "extension")
-    if not os.path.isdir(copy) or _folder_digest(copy) != _folder_digest(bundled):
-        shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(bundled, copy)
-        log(f"[relay] Extension copied to {copy}")
-    return copy
-
-
-def _open_extension_folder(icon=None, item=None):
+def _open_download_page(icon=None, item=None):
     try:
-        open_path(extension_dir())
+        open_path(DOWNLOAD_URL)
     except Exception as e:
-        log(f"[relay] Could not open the extension folder: {e}")
-
-
-def _open_firefox_addon(icon=None, item=None):
-    try:
-        open_path(FIREFOX_ADDON_URL)
-    except Exception as e:
-        log(f"[relay] Could not open {FIREFOX_ADDON_URL}: {e}")
+        log(f"[relay] Could not open {DOWNLOAD_URL}: {e}")
 
 
 # ---------------------------------------------------------------------
@@ -743,8 +707,8 @@ def run_tray() -> bool:
         pystray.MenuItem("Open log", _open_log, default=True),
         pystray.MenuItem("Change API Keys", _change_keys),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Get Firefox extension", _open_firefox_addon),
-        pystray.MenuItem("Open Chrome extension folder", _open_extension_folder),
+        pystray.MenuItem("Get Firefox extension", _open_download_page),
+        pystray.MenuItem("Open Chrome extension folder", _open_download_page),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit", _quit),
     )

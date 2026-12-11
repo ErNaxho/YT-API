@@ -84,8 +84,9 @@ Where `.env` and the log (`relay.log`) are kept:
 The relay then sits in the system tray. Its menu has:
 - **Open log**: opens `relay.log`, which records connections and every update
 - **Change API Keys**: edit your keys. They apply right away, no restart.
-- **Get Firefox extension**: opens the extension's addons.mozilla.org page
-- **Open Chrome extension folder**: the folder to pick in "Load unpacked"
+- **Get Firefox extension** and **Open Chrome extension folder**: both open
+  the download page, <https://naxho.xyz/ytdc/download>, with the extension
+  for every browser
 - **Quit**: clears your Discord status and exits
 
 With no tray available (e.g. over SSH) it runs in the terminal instead;
@@ -126,7 +127,9 @@ include all of this.
    `opera://extensions` in Opera GX)
 2. Enable "Developer mode" (top right)
 3. Click "Load unpacked" and select the `ext` folder. With a ready-made
-   build, use the folder that tray -> **Open Chrome extension folder** opens.
+   build, get the extension from <https://naxho.xyz/ytdc/download> (tray ->
+   **Open Chrome extension folder** opens that page) and pick its unzipped
+   folder.
 
 Chromium browsers keep it loaded until you remove it.
 
